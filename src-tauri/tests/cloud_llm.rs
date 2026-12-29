@@ -1,8 +1,9 @@
 use kukla_lib::commands::chat::build_chat_parts;
 use kukla_lib::core::cloud_llm::{
-    cloud_error_message, parse_model_list, parse_stream_delta, preset, CloudClient,
-    ChatCompletionMessage, PRESETS,
+    cloud_error_message, drain_sse_events, is_blocked_ip, parse_model_list, parse_stream_delta,
+    preset, validate_cloud_base_url, ChatCompletionMessage, CloudClient, PRESETS,
 };
+use std::net::IpAddr;
 use kukla_lib::core::rag::retrieve::RetrievedSource;
 
 #[test]
@@ -86,4 +87,73 @@ fn parts_feed_both_prompt_and_cloud_messages() {
     let parts = build_chat_parts(&[], &sources, "soru");
     assert!(parts.system.contains("[Kaynak 1]"));
     assert!(parts.system.contains("[internet kaynağı]"));
+}
+
+#[test]
+fn ssrf_blocks_http_file_localhost_ipv4_private_metadata_and_ipv6() {
+    let blocked_urls = [
+        "http://api.example.com/v1",
+        "file:///etc/passwd",
+        "https://user:pass@api.example.com/v1",
+        "https://localhost/v1",
+        "https://api.localhost./v1",
+        "https://service.local/v1",
+        "https://metadata.google.internal/computeMetadata/v1",
+        "https://service.internal/v1",
+        "https://127.0.0.1/v1",
+        "https://10.0.0.1/v1",
+        "https://172.16.5.4/v1",
+        "https://192.168.1.10/v1",
+        "https://169.254.169.254/latest/meta-data",
+        "https://100.64.0.1/v1",
+        "https://198.18.0.1/v1",
+        "https://0.0.0.0/v1",
+        "https://[::1]/v1",
+        "https://[fc00::1]/v1",
+        "https://[fd12:3456::1]/v1",
+        "https://[fe80::1]/v1",
+        "https://[::ffff:127.0.0.1]/v1",
+        "https://[::ffff:169.254.169.254]/v1",
+        "https://[::127.0.0.1]/v1",
+    ];
+    for url in blocked_urls {
+        assert!(
+            validate_cloud_base_url(url).is_err(),
+            "engellenmeliydi: {}",
+            url
+        );
+    }
+
+    assert!(is_blocked_ip("192.0.2.1".parse::<IpAddr>().unwrap()));
+    assert!(is_blocked_ip("198.51.100.1".parse::<IpAddr>().unwrap()));
+    assert!(is_blocked_ip("203.0.113.1".parse::<IpAddr>().unwrap()));
+    assert!(is_blocked_ip("255.255.255.255".parse::<IpAddr>().unwrap()));
+    assert!(is_blocked_ip("224.0.0.1".parse::<IpAddr>().unwrap()));
+}
+
+#[test]
+fn ssrf_allows_valid_https_public_url() {
+    let normalized = validate_cloud_base_url("  https://api.example.com/v1/  ").unwrap();
+    assert_eq!(normalized, "https://api.example.com/v1");
+    assert!(validate_cloud_base_url("https://8.8.8.8/v1").is_ok());
+    assert!(validate_cloud_base_url("https://[2001:4860:4860::8888]/v1").is_ok());
+}
+
+#[test]
+fn drain_sse_events_handles_crlf_and_eof_flush() {
+    let raw = "data: {\"choices\":[{\"delta\":{\"content\":\"Mer\"}}]}\r\n\r\n\
+               data: {\"choices\":[{\"delta\":{\"content\":\"haba\"}}]}";
+    let mut buffer = raw.replace("\r\n", "\n");
+    let mut full = String::new();
+    let mut updates = Vec::new();
+    let mut on_delta = |text: &str| updates.push(text.to_string());
+
+    drain_sse_events(&mut buffer, false, &mut full, &mut on_delta);
+    assert_eq!(full, "Mer");
+    assert!(!buffer.is_empty());
+
+    drain_sse_events(&mut buffer, true, &mut full, &mut on_delta);
+    assert_eq!(full, "Merhaba");
+    assert!(buffer.is_empty());
+    assert_eq!(updates, vec!["Mer", "Merhaba"]);
 }

@@ -16,6 +16,10 @@ pub struct UdfDocument {
     pub entries: Vec<String>,
 }
 
+/// UDF içindeki açılmış `content.xml` için üst sınır (ZIP bomb koruması).
+pub const MAX_EXTRACTED_XML_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_ARCHIVE_ENTRIES: usize = 4_096;
+
 const BLOCK_TAGS: &[&str] = &[
     "par", "p", "para", "li", "item", "row", "tr", "cell", "td", "th", "h1", "h2", "h3", "h4",
     "h5", "h6", "table", "section", "blockquote", "pre",
@@ -29,12 +33,19 @@ pub fn parse_udf(path: &Path) -> Result<UdfDocument, String> {
     let mut archive =
         zip::ZipArchive::new(file).map_err(|_| "Dosya bir UDF (ZIP) arşivi değil.".to_string())?;
 
+    if archive.len() > MAX_ARCHIVE_ENTRIES {
+        return Err("UDF arşiv girdi sayısı güvenlik sınırını aşıyor.".to_string());
+    }
+
     let mut doc = UdfDocument::default();
     for index in 0..archive.len() {
         let entry = archive
             .by_index(index)
             .map_err(|e| format!("Arşiv okunamadı: {}", e))?;
-        doc.entries.push(entry.name().to_string());
+        let name = entry
+            .name()
+            .map_err(|e| format!("Arşiv girdi adı okunamadı: {}", e))?;
+        doc.entries.push(name.into_owned());
     }
 
     let content_name = doc
@@ -48,12 +59,18 @@ pub fn parse_udf(path: &Path) -> Result<UdfDocument, String> {
         );
     };
 
-    let mut xml = String::new();
-    archive
+    let entry = archive
         .by_name(&content_name)
-        .map_err(|e| format!("content.xml okunamadı: {}", e))?
-        .read_to_string(&mut xml)
+        .map_err(|e| format!("content.xml okunamadı: {}", e))?;
+    let mut buf = Vec::new();
+    entry
+        .take(MAX_EXTRACTED_XML_BYTES + 1)
+        .read_to_end(&mut buf)
         .map_err(|e| format!("content.xml çözümlenemedi: {}", e))?;
+    if buf.len() as u64 > MAX_EXTRACTED_XML_BYTES {
+        return Err("UDF içeriği güvenlik sınırını (32 MB) aşıyor.".to_string());
+    }
+    let xml = String::from_utf8(buf).map_err(|e| format!("content.xml çözümlenemedi: {}", e))?;
 
     doc.has_signature = doc
         .entries
@@ -82,15 +99,11 @@ fn xml_to_text(xml: &str) -> String {
         *pending = false;
     };
 
-    loop {
-        let event = match reader.read_event() {
-            Ok(event) => event,
-            Err(_) => break,
-        };
+    while let Ok(event) = reader.read_event() {
         let is_empty = matches!(event, quick_xml::events::Event::Empty(_));
         match event {
             quick_xml::events::Event::Start(tag) | quick_xml::events::Event::Empty(tag) => {
-                let name = String::from_utf8_lossy(tag.name().as_ref()).to_ascii_lowercase();
+                let name = tag.name().as_ref().to_ascii_lowercase();
                 if skip_depth > 0 {
                     if !is_empty {
                         skip_depth += 1;
@@ -117,7 +130,7 @@ fn xml_to_text(xml: &str) -> String {
                 }
             }
             quick_xml::events::Event::End(tag) => {
-                let name = String::from_utf8_lossy(tag.name().as_ref()).to_ascii_lowercase();
+                let name = tag.name().as_ref().to_ascii_lowercase();
                 if skip_depth > 0 {
                     skip_depth -= 1;
                     continue;
@@ -130,21 +143,53 @@ fn xml_to_text(xml: &str) -> String {
                 if skip_depth > 0 {
                     continue;
                 }
-                let raw = reader
-                    .decoder()
-                    .decode(text.as_ref())
-                    .map(|value| value.into_owned())
-                    .unwrap_or_else(|_| String::from_utf8_lossy(text.as_ref()).into_owned());
-                let unescaped = quick_xml::escape::unescape(&raw)
-                    .map(|value| value.into_owned())
-                    .unwrap_or_else(|_| raw.clone());
-                if unescaped.trim().is_empty() {
+                let raw = text.as_ref();
+                if raw.trim().is_empty()
+                    && (raw.contains('\n') || raw.contains('\r') || out.is_empty() || out.ends_with('\n'))
+                {
                     continue;
                 }
                 if pending_break {
                     push_break(&mut out, &mut pending_break);
                 }
-                out.push_str(&unescaped);
+                out.push_str(raw);
+            }
+            quick_xml::events::Event::GeneralRef(entity) => {
+                if skip_depth > 0 {
+                    continue;
+                }
+                if pending_break {
+                    push_break(&mut out, &mut pending_break);
+                }
+                if let Ok(Some(ch)) = entity.resolve_char_ref() {
+                    out.push(ch);
+                } else {
+                    match entity.as_ref() {
+                        "amp" => out.push('&'),
+                        "lt" => out.push('<'),
+                        "gt" => out.push('>'),
+                        "quot" => out.push('"'),
+                        "apos" => out.push('\''),
+                        other => {
+                            out.push('&');
+                            out.push_str(other);
+                            out.push(';');
+                        }
+                    }
+                }
+            }
+            quick_xml::events::Event::CData(cdata) => {
+                if skip_depth > 0 {
+                    continue;
+                }
+                let raw = cdata.as_ref();
+                if raw.is_empty() {
+                    continue;
+                }
+                if pending_break {
+                    push_break(&mut out, &mut pending_break);
+                }
+                out.push_str(raw);
             }
             quick_xml::events::Event::Eof => break,
             _ => {}

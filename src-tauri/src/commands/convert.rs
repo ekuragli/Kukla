@@ -11,7 +11,7 @@ use crate::models::ExportTarget;
 use crate::utils::path_validation::validate_input_path;
 use crate::AppState;
 
-const INPUT_EXTS: &[&str] = &["pdf", "docx", "txt", "md", "udf", "zip"];
+const INPUT_EXTS: &[&str] = &["pdf", "docx", "txt", "md", "udf", "zip", "png", "jpg", "jpeg"];
 
 #[derive(Debug, Serialize)]
 pub struct ConvertResult {
@@ -59,7 +59,7 @@ pub async fn convert_file(
     })
 }
 
-fn source_format(path: &Path) -> Result<&'static str, String> {
+pub(crate) fn source_format(path: &Path) -> Result<&'static str, String> {
     let ext = path
         .extension()
         .and_then(|value| value.to_str())
@@ -71,6 +71,7 @@ fn source_format(path: &Path) -> Result<&'static str, String> {
         "docx" => Ok("docx"),
         "txt" | "md" => Ok("txt"),
         "udf" => Ok("udf"),
+        "png" | "jpg" | "jpeg" => Ok("image"),
         // `.udf.zip` gibi ikili uzantılı dosyalar "zip" görünür
         "zip" => Ok("udf"),
         other => Err(format!("Desteklenmeyen kaynak biçim: .{}", other)),
@@ -82,15 +83,32 @@ fn target_label(target: ExportTarget) -> &'static str {
         ExportTarget::Txt => "txt",
         ExportTarget::Docx => "docx",
         ExportTarget::Pdf => "pdf",
+        ExportTarget::Udf => "udf",
     }
 }
 
-fn extract_text(path: &Path, source: &str) -> Result<(String, Option<String>), String> {
+pub(crate) fn extract_text(path: &Path, source: &str) -> Result<(String, Option<String>), String> {
     match source {
         "pdf" => {
             let parsed = PdfProcessor::extract_text(path)
                 .map_err(|e| format!("PDF metni çıkarılamadı: {}", e))?;
+            if parsed.text.trim().is_empty() {
+                let ocr_text = crate::core::ocr::ocr_pdf_file(path, 50)
+                    .map_err(|e| format!("Taranmış PDF OCR hatası: {}", e))?;
+                return Ok((
+                    ocr_text,
+                    Some("Taranmış PDF tespit edildi; Windows OCR ile metin çıkarıldı.".to_string()),
+                ));
+            }
             Ok((parsed.text, parsed.warning))
+        }
+        "image" => {
+            let text = crate::core::ocr::ocr_image_file(path)
+                .map_err(|e| format!("Görsel OCR hatası: {}", e))?;
+            Ok((
+                text,
+                Some("Görselden Windows OCR ile metin çıkarıldı.".to_string()),
+            ))
         }
         "docx" => {
             let text = read_docx_text(path)?;
@@ -121,13 +139,7 @@ fn resolve_output_path(
     let ext = target_label(target);
 
     if let Some(requested) = requested.map(str::trim).filter(|value| !value.is_empty()) {
-        let candidate = Path::new(requested);
-        if candidate.extension().is_none() {
-            let mut with_ext = candidate.as_os_str().to_owned();
-            with_ext.push(format!(".{}", ext));
-            return Ok(PathBuf::from(with_ext));
-        }
-        return Ok(candidate.to_path_buf());
+        return crate::utils::path_validation::validate_output_path(requested, ext);
     }
 
     let stem = source
@@ -170,6 +182,14 @@ fn build_bytes(text: &str, target: ExportTarget, source: &Path) -> Result<Vec<u8
         }
         ExportTarget::Pdf => {
             build_pdf_bytes(text).map_err(|e| format!("PDF oluşturulamadı: {}", e))
+        }
+        ExportTarget::Udf => {
+            let title = source
+                .file_stem()
+                .and_then(|value| value.to_str())
+                .filter(|value| !value.trim().is_empty());
+            crate::core::udf_write::build_udf_bytes(text, title)
+                .map_err(|e| format!("UDF oluşturulamadı: {}", e))
         }
     }
 }

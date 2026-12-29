@@ -75,6 +75,8 @@ impl YargitayClient {
         Ok(())
     }
 
+    // Entegrasyon testleri ve mevcut çağrıcı imzası korunuyor.
+    #[allow(clippy::too_many_arguments)]
     pub async fn search_decisions(
         &self,
         phrase: &str,

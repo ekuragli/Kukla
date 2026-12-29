@@ -58,7 +58,7 @@ pub async fn search_bedesten(
 
         let decision = Decision {
             id: doc_id,
-            case_id: 0,
+            case_id: None,
             source,
             esas_no: d.esasNo.clone(),
             karar_no: d.kararNo.clone(),

@@ -9,9 +9,19 @@
 //! `POST /api/session/{id}/prompt`             -> `{ prompt: { text } }`
 //! `GET  /api/session/{id}/message?order=asc`  -> `{ data: [ msg... ] }`
 
+mod messages;
+mod types;
+
+pub use messages::SessionBaseline;
+pub use types::{split_model, ChatReply, OpencodeModel, OpencodeStatus, PromptHooks};
+
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use serde::{Deserialize, Serialize};
+use messages::{first_line, http_error, latest_completed_assistant, partial_assistant_text, port_of};
+use types::{
+    Envelope, MessagesPage, ModelListPage, PermissionList, SessionInfo, SessionListPage,
+};
 
 pub const DEFAULT_BASE_URL: &str = "http://127.0.0.1:4096";
 
@@ -19,102 +29,11 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const REPLY_TIMEOUT: Duration = Duration::from_secs(240);
 const POLL_INTERVAL: Duration = Duration::from_millis(400);
 
-/// Terminalde çalışan opencode sunucusunun durumu.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct OpencodeStatus {
-    pub healthy: bool,
-    pub base_url: String,
-    #[serde(default)]
-    pub detail: Option<String>,
-    #[serde(default)]
-    pub model: Option<String>,
-    #[serde(default)]
-    pub agent: Option<String>,
-    /// Sunucuyu Kukla mı başlattı (gizli alt süreç)?
-    #[serde(default)]
-    pub managed_by_app: bool,
-}
-
-/// Tek bir istemin (prompt) tamamlanmış sonucu.
-#[derive(Debug, Clone, Default)]
-pub struct ChatReply {
-    pub text: String,
-    pub model: Option<String>,
-    pub agent: Option<String>,
-}
-
-/// opencode sunucusunun bildirdiği bir model.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct OpencodeModel {
-    pub id: String,
-    pub provider_id: String,
-    #[serde(default)]
-    pub enabled: bool,
-}
-
-impl OpencodeModel {
-    /// `providerID/modelID` biçiminde okunabilir etiket.
-    pub fn label(&self) -> String {
-        format!("{}/{}", self.provider_id, self.id)
-    }
-}
-
-/// `"providerID/modelID"` (veya sadece `modelID`) biçimindeki model seçimini ayırır.
-pub fn split_model(selection: &str) -> (String, String) {
-    match selection.trim().rsplit_once('/') {
-        Some((provider, id)) if !provider.is_empty() && !id.is_empty() => {
-            (provider.to_string(), id.to_string())
-        }
-        _ => ("opencode".to_string(), selection.trim().to_string()),
-    }
-}
-
-#[derive(Deserialize)]
-struct Envelope<T> {
-    data: T,
-}
-
-#[derive(Deserialize)]
-struct SessionInfo {
-    id: String,
-}
-
-#[derive(Deserialize)]
-struct ModelListPage {
-    #[serde(default)]
-    data: Vec<ModelEntry>,
-}
-
-#[derive(Deserialize)]
-struct ModelEntry {
-    id: String,
-    #[serde(rename = "providerID", default)]
-    provider_id: String,
-    #[serde(default)]
-    enabled: Option<bool>,
-}
-
-#[derive(Deserialize)]
-struct MessagesPage {
-    #[serde(default)]
-    data: Vec<serde_json::Value>,
-}
-
-#[derive(Deserialize)]
-struct SessionListPage {
-    #[serde(default)]
-    data: Vec<SessionInfo>,
-}
-
-#[derive(Deserialize)]
-struct PermissionList {
-    #[serde(default)]
-    data: Vec<serde_json::Value>,
-}
-
 pub struct OpencodeClient {
     base_url: String,
     http: reqwest::Client,
+    password: Option<String>,
+    api_v2: AtomicBool,
 }
 
 impl OpencodeClient {
@@ -129,7 +48,19 @@ impl OpencodeClient {
             .timeout(REQUEST_TIMEOUT)
             .build()
             .unwrap_or_default();
-        Self { base_url: base, http }
+        Self { base_url: base, http, password: None, api_v2: AtomicBool::new(false) }
+    }
+
+    pub fn with_password(mut self, password: Option<String>) -> Self {
+        self.password = password.filter(|pw| !pw.trim().is_empty());
+        self
+    }
+
+    fn apply_auth(&self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        match self.password.as_deref() {
+            Some(pw) => req.basic_auth("opencode", Some(pw)),
+            None => req,
+        }
     }
 
     pub fn from_setting(url: &str) -> Self {
@@ -141,26 +72,14 @@ impl OpencodeClient {
     }
 
     async fn get_json(&self, url: &str) -> Result<serde_json::Value, String> {
-        let resp = self
-            .http
-            .get(url)
-            .send()
-            .await
+        let resp = self.apply_auth(self.http.get(url)).send().await
             .map_err(|e| http_error(&self.base_url, &e))?;
         let status = resp.status();
-        let body = resp
-            .text()
-            .await
-            .map_err(|e| format!("opencode yanıtı okunamadı: {}", e))?;
+        let body = resp.text().await.map_err(|e| format!("opencode yanıtı okunamadı: {}", e))?;
         if !status.is_success() {
-            return Err(format!(
-                "opencode HTTP {}: {}",
-                status.as_u16(),
-                first_line(&body)
-            ));
+            return Err(format!("opencode HTTP {}: {}", status.as_u16(), first_line(&body)));
         }
-        serde_json::from_str(&body)
-            .map_err(|e| format!("opencode yanıtı çözümlenemedi: {}", e))
+        serde_json::from_str(&body).map_err(|e| format!("opencode yanıtı çözümlenemedi: {}", e))
     }
 
     async fn post_json(
@@ -168,40 +87,39 @@ impl OpencodeClient {
         url: &str,
         payload: &serde_json::Value,
     ) -> Result<serde_json::Value, String> {
-        let resp = self
-            .http
-            .post(url)
-            .json(payload)
-            .send()
-            .await
+        let resp = self.apply_auth(self.http.post(url).json(payload)).send().await
             .map_err(|e| http_error(&self.base_url, &e))?;
         let status = resp.status();
-        let body = resp
-            .text()
-            .await
-            .map_err(|e| format!("opencode yanıtı okunamadı: {}", e))?;
+        let body = resp.text().await.map_err(|e| format!("opencode yanıtı okunamadı: {}", e))?;
         if !status.is_success() {
-            return Err(format!(
-                "opencode HTTP {}: {}",
-                status.as_u16(),
-                first_line(&body)
-            ));
+            return Err(format!("opencode HTTP {}: {}", status.as_u16(), first_line(&body)));
         }
         if body.trim().is_empty() {
             return Ok(serde_json::Value::Null);
         }
-        serde_json::from_str(&body)
-            .map_err(|e| format!("opencode yanıtı çözümlenemedi: {}", e))
+        serde_json::from_str(&body).map_err(|e| format!("opencode yanıtı çözümlenemedi: {}", e))
     }
 
-    /// Sunucu ayakta mı?
+    /// Sunucu ayakta mı? (v1 `/api/health` veya v2 `/api/info`)
     pub async fn health(&self) -> Result<bool, String> {
-        let url = format!("{}/api/health", self.base_url);
-        let value = self.get_json(&url).await?;
-        Ok(value
-            .get("healthy")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false))
+        let v1_url = format!("{}/api/health", self.base_url);
+        let first_err = match self.get_json(&v1_url).await {
+            Ok(v) if v.get("healthy").and_then(|h| h.as_bool()) == Some(true) => {
+                self.api_v2.store(false, Ordering::Relaxed);
+                return Ok(true);
+            }
+            Ok(_) => None,
+            Err(e) => Some(e),
+        };
+        let v2_url = format!("{}/api/info", self.base_url);
+        match self.get_json(&v2_url).await {
+            Ok(v) if v.get("version").is_some() || v.get("pid").is_some() => {
+                self.api_v2.store(true, Ordering::Relaxed);
+                Ok(true)
+            }
+            Ok(_) => Ok(false),
+            Err(e) => Err(first_err.unwrap_or(e)),
+        }
     }
 
     /// Yeni oturum açar. `model`: `providerID/modelID`; `None` opencode varsayılanı.
@@ -226,7 +144,9 @@ impl OpencodeClient {
     pub async fn session_model(&self, session_id: &str) -> Option<String> {
         let url = format!("{}/api/session/{}", self.base_url, session_id);
         let value = self.get_json(&url).await.ok()?;
-        let model = value.pointer("/data/model").or_else(|| value.pointer("/model"))?;
+        let model = value
+            .pointer("/data/model")
+            .or_else(|| value.pointer("/model"))?;
         let id = model.get("id")?.as_str()?.to_string();
         let provider = model
             .get("providerID")
@@ -238,9 +158,19 @@ impl OpencodeClient {
 
     async fn send_prompt(&self, session_id: &str, text: &str) -> Result<(), String> {
         let url = format!("{}/api/session/{}/prompt", self.base_url, session_id);
-        let payload = serde_json::json!({ "prompt": { "text": text } });
-        self.post_json(&url, &payload).await?;
-        Ok(())
+        if self.api_v2.load(Ordering::Relaxed) {
+            self.post_json(&url, &serde_json::json!({ "text": text })).await?;
+            return Ok(());
+        }
+        match self.post_json(&url, &serde_json::json!({ "prompt": { "text": text } })).await {
+            Ok(_) => Ok(()),
+            Err(e) if e.contains("HTTP 400") || e.contains("HTTP 422") => {
+                self.api_v2.store(true, Ordering::Relaxed);
+                self.post_json(&url, &serde_json::json!({ "text": text })).await?;
+                Ok(())
+            }
+            Err(e) => Err(e),
+        }
     }
 
     async fn messages(&self, session_id: &str) -> Result<Vec<serde_json::Value>, String> {
@@ -257,10 +187,7 @@ impl OpencodeClient {
     /// Yetkilendirme bekleyen araç isteklerini reddeder (metin üretimi dışında
     /// hiçbir araca izin verilmez).
     async fn reject_pending_permissions(&self, session_id: &str) {
-        let url = format!(
-            "{}/api/session/{}/permission",
-            self.base_url, session_id
-        );
+        let url = format!("{}/api/session/{}/permission", self.base_url, session_id);
         let Ok(value) = self.get_json(&url).await else {
             return;
         };
@@ -280,28 +207,33 @@ impl OpencodeClient {
         }
     }
 
-    /// opencode sunucusunun sunduğu modeller (etkin olanlar).
+    /// opencode sunucusunun sunduğu modeller (etkin olanlar; boşsa v2 varsayılanı).
     pub async fn list_models(&self) -> Vec<OpencodeModel> {
         let url = format!("{}/api/model", self.base_url);
-        let Ok(value) = self.get_json(&url).await else {
-            return Vec::new();
-        };
-        let Ok(page) = serde_json::from_value::<ModelListPage>(value) else {
-            return Vec::new();
-        };
-        page.data
-            .into_iter()
-            .filter(|entry| entry.enabled.unwrap_or(true))
-            .map(|entry| OpencodeModel {
-                id: entry.id,
-                provider_id: if entry.provider_id.is_empty() {
-                    "opencode".to_string()
-                } else {
-                    entry.provider_id
-                },
-                enabled: true,
-            })
-            .collect()
+        if let Ok(value) = self.get_json(&url).await {
+            if let Ok(page) = serde_json::from_value::<ModelListPage>(value) {
+                let models: Vec<OpencodeModel> = page.data.into_iter()
+                    .filter(|e| e.enabled.unwrap_or(true))
+                    .map(|e| OpencodeModel {
+                        id: e.id,
+                        provider_id: if e.provider_id.is_empty() { "opencode".into() } else { e.provider_id },
+                        enabled: true,
+                    })
+                    .collect();
+                if !models.is_empty() {
+                    return models;
+                }
+            }
+        }
+        let default_url = format!("{}/api/model/default", self.base_url);
+        let Ok(value) = self.get_json(&default_url).await else { return Vec::new(); };
+        let Ok(env) = serde_json::from_value::<Envelope<types::ModelEntry>>(value) else { return Vec::new(); };
+        if !env.data.enabled.unwrap_or(true) { return Vec::new(); }
+        vec![OpencodeModel {
+            id: env.data.id,
+            provider_id: if env.data.provider_id.is_empty() { "opencode".into() } else { env.data.provider_id },
+            enabled: true,
+        }]
     }
 
     /// Yeni oturumda tek seferlik istek çalıştırır ve modelin metin yanıtını döndürür.
@@ -352,8 +284,16 @@ impl OpencodeClient {
 
     /// Kullanıcı iptalinde opencode tarafında üretimi durdurur.
     pub async fn abort(&self, session_id: &str) {
+        if self.api_v2.load(Ordering::Relaxed) {
+            let url = format!("{}/api/session/{}/interrupt", self.base_url, session_id);
+            let _ = self.post_json(&url, &serde_json::json!({})).await;
+            return;
+        }
         let url = format!("{}/api/session/{}/abort", self.base_url, session_id);
-        let _ = self.post_json(&url, &serde_json::json!({})).await;
+        if self.post_json(&url, &serde_json::json!({})).await.is_err() {
+            let v2_url = format!("{}/api/session/{}/interrupt", self.base_url, session_id);
+            let _ = self.post_json(&v2_url, &serde_json::json!({})).await;
+        }
     }
 
     async fn wait_for_reply_with(
@@ -481,339 +421,5 @@ impl OpencodeClient {
             Some((_, model, agent)) => (model, agent),
             None => (None, None),
         }
-    }
-}
-
-/// YOKLAMA sırasındaki ilerleme/iptal geri çağrıları.
-///
-/// `on_progress(session_id, partial_text)` model yanıtının (kısmi) metnini her
-/// değiştiğinde çağrılır; `is_cancelled` gerçek olduğunda yoklama döngüsü hemen
-/// `"İstek iptal edildi."` hatasıyla durur.
-pub struct PromptHooks<'a> {
-    pub on_progress: Option<&'a (dyn Fn(&str, &str) + Send + Sync)>,
-    pub is_cancelled: Option<&'a (dyn Fn() -> bool + Send + Sync)>,
-}
-
-impl PromptHooks<'_> {
-    pub const NONE: Self = Self {
-        on_progress: None,
-        is_cancelled: None,
-    };
-}
-
-/// Bir prompt öncesinde oturumda bulunan asistan mesajlarının izi.
-///
-/// Yoklama döngüsü bu izdeki mesajları "eski" sayar; yalnızca sonradan gelen
-/// asistan mesajları yeni yanıt olarak kabul edilir.
-#[derive(Debug, Default)]
-pub struct SessionBaseline {
-    ids: std::collections::HashSet<String>,
-    latest_created: i64,
-}
-
-impl SessionBaseline {
-    /// Mesaj listesinden asistan mesajlarının kimliklerini ve en yeni zaman
-    /// damgasını toplar.
-    pub fn from_messages(messages: &[serde_json::Value]) -> Self {
-        let mut ids = std::collections::HashSet::new();
-        let mut latest_created = 0i64;
-        for message in messages {
-            if let Some(created) = message.pointer("/time/created").and_then(|v| v.as_i64()) {
-                latest_created = latest_created.max(created);
-            }
-            if message.get("type").and_then(|v| v.as_str()) != Some("assistant") {
-                continue;
-            }
-            if let Some(id) = message.get("id").and_then(|v| v.as_str()) {
-                ids.insert(id.to_string());
-            }
-        }
-        Self { ids, latest_created }
-    }
-
-    /// Mesaj bu baseline'dan SONRA mı geldi? (kimlik tercihli, zaman yedeği)
-    fn is_new_assistant(&self, message: &serde_json::Value) -> bool {
-        if message.get("type").and_then(|v| v.as_str()) != Some("assistant") {
-            return false;
-        }
-        match message.get("id").and_then(|v| v.as_str()) {
-            Some(id) => !self.ids.contains(id),
-            // Kimlik yoksa zaman damgasıyla karşılaştır.
-            None => message
-                .pointer("/time/created")
-                .and_then(|v| v.as_i64())
-                .unwrap_or(0)
-                > self.latest_created,
-        }
-    }
-}
-
-/// Üretim sürerkenki (henüz tamamlanmamış) asistan metnini seçer.
-///
-/// Baseline'dan önceki mesajlar atlanır; aksi halde önceki turun yanıtı
-/// "üretiliyor" önizlemesi olarak gösterilir.
-fn partial_assistant_text(
-    messages: &[serde_json::Value],
-    baseline: &SessionBaseline,
-) -> Option<String> {
-    let mut chosen: Option<&serde_json::Value> = None;
-    for message in messages {
-        if baseline.is_new_assistant(message) {
-            chosen = Some(message);
-        }
-    }
-    let text = extract_text(chosen?);
-    if text.trim().is_empty() {
-        None
-    } else {
-        Some(text)
-    }
-}
-
-/// Tamamlanmış son asistan mesajını seçer; hata varsa Err döner.
-///
-/// Yalnızca baseline'dan sonra gelen ve tamamlanmış mesajlar kabul edilir —
-/// var olan oturumda önceki yanıtın anında dönmesini engeller.
-fn latest_completed_assistant(
-    messages: &[serde_json::Value],
-    baseline: &SessionBaseline,
-) -> Option<Result<ChatReply, String>> {
-    let mut chosen: Option<&serde_json::Value> = None;
-    for message in messages {
-        if !baseline.is_new_assistant(message) {
-            continue;
-        }
-        if !is_completed(message) {
-            continue;
-        }
-        chosen = Some(message);
-    }
-
-    let message = chosen?;
-    let model = message
-        .pointer("/model/providerID")
-        .and_then(|v| v.as_str())
-        .zip(message.pointer("/model/id").and_then(|v| v.as_str()))
-        .map(|(provider, id)| format!("{}/{}", provider, id))
-        .or_else(|| {
-            message
-                .pointer("/model/id")
-                .and_then(|v| v.as_str())
-                .map(|id| id.to_string())
-        });
-    let agent = message
-        .get("agent")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string());
-
-    if let Some(error) = message.get("error").filter(|e| !e.is_null()) {
-        let detail = error
-            .get("message")
-            .and_then(|m| m.as_str())
-            .map(|s| s.to_string())
-            .unwrap_or_else(|| error.to_string());
-        return Some(Err(format!("opencode model hatası: {}", detail)));
-    }
-
-    let text = extract_text(message);
-    if text.trim().is_empty() {
-        return Some(Err(
-            "Model boş yanıt döndürdü. Terminalse model seçiminizi kontrol edin.".to_string(),
-        ));
-    }
-
-    Some(Ok(ChatReply { text, model, agent }))
-}
-
-fn extract_text(message: &serde_json::Value) -> String {
-    let mut out = String::new();
-    if let Some(parts) = message.get("content").and_then(|c| c.as_array()) {
-        for part in parts {
-            if part.get("type").and_then(|v| v.as_str()) == Some("text") {
-                if let Some(text) = part.get("text").and_then(|t| t.as_str()) {
-                    out.push_str(text);
-                }
-            }
-        }
-    }
-    if out.is_empty() {
-        if let Some(text) = message.get("text").and_then(|t| t.as_str()) {
-            out.push_str(text);
-        }
-    }
-    out
-}
-
-fn is_completed(message: &serde_json::Value) -> bool {
-    if message.get("error").is_some_and(|e| !e.is_null()) {
-        return true;
-    }
-    message.pointer("/time/completed").is_some()
-        || message.get("finish").is_some_and(|f| !f.is_null())
-}
-
-fn http_error(base_url: &str, err: &reqwest::Error) -> String {
-    if err.is_connect() || err.is_timeout() {
-        return format!(
-            "opencode sunucusuna ulaşılamadı ({}). Terminalde başlatın: opencode serve --port {}",
-            base_url,
-            port_of(base_url)
-        );
-    }
-    format!("opencode bağlantı hatası: {}", err)
-}
-
-fn port_of(base_url: &str) -> String {
-    base_url
-        .rsplit_once(':')
-        .and_then(|(_, port)| {
-            let digits: String = port.chars().filter(|c| c.is_ascii_digit()).collect();
-            if digits.is_empty() {
-                None
-            } else {
-                Some(digits)
-            }
-        })
-        .unwrap_or_else(|| "4096".to_string())
-}
-
-fn first_line(body: &str) -> String {
-    body.lines()
-        .find(|line| !line.trim().is_empty())
-        .unwrap_or("boş yanıt")
-        .chars()
-        .take(200)
-        .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{latest_completed_assistant, partial_assistant_text, SessionBaseline};
-
-    fn assistant(id: &str, text: &str, completed: bool, created: i64) -> serde_json::Value {
-        serde_json::json!({
-            "id": id,
-            "type": "assistant",
-            "content": [{ "type": "text", "text": text }],
-            "time": if completed {
-                serde_json::json!({ "created": created, "completed": created + 1000 })
-            } else {
-                serde_json::json!({ "created": created })
-            }
-        })
-    }
-
-    fn user(text: &str, created: i64) -> serde_json::Value {
-        serde_json::json!({
-            "id": format!("user_{}", created),
-            "type": "user",
-            "content": [{ "type": "text", "text": text }],
-            "time": { "created": created }
-        })
-    }
-
-    /// Var olan oturumda önceki tamamlanmış yanıt "yeni yanıt" sayılmamalı
-    /// (sohbetin her seferinde aynı cevabı döndürmesinin kök nedeni buydu).
-    #[test]
-    fn previous_completed_reply_is_not_returned_again() {
-        let messages = vec![
-            user("Birinci soru", 1),
-            assistant("msg_1", "ILK YANIT", true, 2),
-        ];
-        let baseline = SessionBaseline::from_messages(&messages);
-
-        assert!(
-            latest_completed_assistant(&messages, &baseline).is_none(),
-            "baseline'daki tamamlanmis mesaj yeni yanit olarak donmemeli"
-        );
-        assert!(
-            partial_assistant_text(&messages, &baseline).is_none(),
-            "baseline'daki mesaj uretim onizlemesi olarak gosterilmemeli"
-        );
-    }
-
-    /// Yeni tamamlanmiş yanıt kabul edilir ve doğru metni taşır.
-    #[test]
-    fn new_completed_reply_is_returned() {
-        let messages = vec![
-            user("Birinci soru", 1),
-            assistant("msg_1", "ILK YANIT", true, 2),
-            user("Ikinci soru", 3),
-            assistant("msg_2", "IKINCI YANIT", true, 4),
-        ];
-        let baseline = SessionBaseline::from_messages(&messages[..2]);
-
-        let reply = latest_completed_assistant(&messages, &baseline)
-            .expect("yeni tamamlanmis yanit bulunmali")
-            .expect("yanit hatasiz olmali");
-        assert_eq!(reply.text, "IKINCI YANIT");
-    }
-
-    /// Üretim süren (tamamlanmamış) yeni mesaj önizleme olarak akar.
-    #[test]
-    fn generating_new_message_streams_as_preview() {
-        let messages = vec![
-            assistant("msg_1", "ILK YANIT", true, 2),
-            assistant("msg_2", "yarim", false, 3),
-        ];
-        let baseline = SessionBaseline::from_messages(&messages[..1]);
-
-        assert_eq!(
-            partial_assistant_text(&messages, &baseline).as_deref(),
-            Some("yarim")
-        );
-        assert!(latest_completed_assistant(&messages, &baseline).is_none());
-    }
-
-    /// Kimlik alanı olmayan mesajlarda zaman damgasi yedeği devreye girer.
-    #[test]
-    fn falls_back_to_timestamp_when_id_missing() {
-        let old = serde_json::json!({
-            "type": "assistant",
-            "content": [{ "type": "text", "text": "ESKI" }],
-            "time": { "created": 100, "completed": 200 }
-        });
-        let new = serde_json::json!({
-            "type": "assistant",
-            "content": [{ "type": "text", "text": "YENI" }],
-            "time": { "created": 300, "completed": 400 }
-        });
-        let baseline = SessionBaseline::from_messages(&[old.clone()]);
-
-        assert!(!baseline.is_new_assistant(&old));
-        assert!(baseline.is_new_assistant(&new));
-
-        let messages = vec![old, new];
-        let reply = latest_completed_assistant(&messages, &baseline)
-            .expect("yeni yanit bulunmali")
-            .expect("hatasiz");
-        assert_eq!(reply.text, "YENI");
-    }
-
-    /// Yeni yanıttaki hata Err olarak yüzeyine çıkar.
-    #[test]
-    fn error_in_new_reply_surfaces() {
-        let failed = serde_json::json!({
-            "id": "msg_2",
-            "type": "assistant",
-            "content": [],
-            "error": { "message": "model kapali" },
-            "time": { "created": 3, "completed": 4 }
-        });
-        let baseline = SessionBaseline::from_messages(&[assistant("msg_1", "ilk", true, 2)]);
-
-        let result = latest_completed_assistant(&[failed], &baseline)
-            .expect("hata mesaji yakalanmali");
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("model kapali"));
-    }
-
-    /// Kullanıcı mesajları asistan yanıtı sayılmaz.
-    #[test]
-    fn user_messages_are_never_treated_as_replies() {
-        let messages = vec![user("sadece kullanici", 1)];
-        let baseline = SessionBaseline::default();
-        assert!(!baseline.is_new_assistant(&messages[0]));
-        assert!(latest_completed_assistant(&messages, &baseline).is_none());
     }
 }

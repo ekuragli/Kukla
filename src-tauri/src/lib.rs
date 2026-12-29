@@ -12,13 +12,11 @@ use zeroize::Zeroizing;
 
 use core::audit::AuditLogger;
 use core::bedesten::client::BedestenClient;
-use core::yargitay::client::YargitayClient;
 use core::encryption::credentials::AuthCredentials;
-use core::encryption::vault;
+use core::yargitay::client::YargitayClient;
 
-
-use db::vector_store::VectorDb;
 use db::sqlite::MetadataDb;
+use db::vector_store::VectorDb;
 
 pub const APP_NAME: &str = "Kukla";
 
@@ -40,16 +38,22 @@ pub struct AppState {
 }
 
 impl AppState {
-    fn activate_session(&self, password: &str, creds: &AuthCredentials) -> Result<(), String> {
+    pub(crate) fn activate_session(
+        &self,
+        password: &str,
+        creds: &AuthCredentials,
+    ) -> Result<(), String> {
         let salt = creds
             .salt_bytes()
             .map_err(|e| format!("Şifreleme tuzu okunamadı: {}", e))?;
-        let key = vault::derive_storage_key(password, &salt)
+        let key = core::encryption::vault::derive_storage_key(password, &salt)
             .map_err(|e| format!("Depolama anahtarı türetilemedi: {}", e))?;
 
         let (db, vector_db) = core::session::open_data_stores(&self.data_dir, &key)?;
 
         self.audit.set_encryption_key(key);
+        let retention_days = db.get_settings().map(|s| s.log_retention_days).unwrap_or(90);
+        self.audit.cleanup_old_logs(retention_days);
         *self.db_key.lock().unwrap() = Some(Zeroizing::new(key));
         *self.db.write().map_err(|_| "Veritabanı kilitli.".to_string())? = db;
         *self
@@ -71,7 +75,7 @@ impl AppState {
     /// şifreli kopyalar eski anahtarla kalır ve yeni şifreyle açılamaz.
     pub fn rekey_session(&self, new_key: &[u8; 32]) -> Result<(), String> {
         core::session::rekey_data_stores(&self.db, &self.vector_db, &self.data_dir, new_key)?;
-        self.audit.set_encryption_key(*new_key);
+        self.audit.rekey(*new_key);
         *self.db_key.lock().unwrap() = Some(Zeroizing::new(*new_key));
 
         Ok(())
@@ -82,8 +86,6 @@ fn get_app_data_dir() -> PathBuf {
     let base = dirs_next::data_dir().unwrap_or_else(|| PathBuf::from("."));
     base.join(APP_NAME)
 }
-
-
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -103,6 +105,19 @@ pub fn run() {
 
     audit.log_app_open();
     audit.cleanup_old_logs(90);
+
+    core::encryption::vault::cleanup_ephemeral_artifacts(&data_dir);
+    if AuthCredentials::load(&data_dir).ok().flatten().is_some()
+        && core::encryption::vault::has_unsealed_plaintext(&data_dir)
+    {
+        tracing::warn!(
+            "Önceki oturumdan mühürlenmemiş düz metin veri dosyası tespit edildi (olası beklenmedik kapanış)."
+        );
+        audit.log(
+            models::AuditEventType::AppOpen,
+            Some("unsealed_plaintext_detected_after_crash"),
+        );
+    }
 
     let db = MetadataDb::connect_memory().expect("Failed to initialize in-memory database");
     let vector_db = VectorDb::new_in_memory();
@@ -176,13 +191,39 @@ pub fn run() {
         })
         .manage(state)
         .invoke_handler(tauri::generate_handler![
-            commands::search::search_case,
             commands::unified_search::search_unified,
             commands::summarize::summarize_decision,
             commands::app_paths::get_app_paths,
             commands::petition::get_petition_templates,
             commands::petition::generate_petition_draft,
+            commands::petition::generate_case_petition_draft,
             commands::petition::export_petition_draft,
+            commands::cases::list_case_folders,
+            commands::cases::create_case_folder,
+            commands::cases::update_case_folder,
+            commands::cases::delete_case_folder,
+            commands::cases::attach_case_decision,
+            commands::cases::list_case_decisions,
+            commands::cases::update_case_decision_meta,
+            commands::cases::delete_case_decision,
+            commands::cases::add_case_deadline,
+            commands::cases::list_case_deadlines,
+            commands::cases::list_upcoming_deadlines,
+            commands::cases::set_case_deadline_done,
+            commands::cases::delete_case_deadline,
+            commands::cases::export_deadlines_ics_cmd,
+            commands::office::list_case_expenses_cmd,
+            commands::office::add_case_expense_cmd,
+            commands::office::delete_case_expense_cmd,
+            commands::office::export_case_ledger_cmd,
+            commands::office::generate_client_status_report_cmd,
+            commands::office::generate_case_timeline_cmd,
+            commands::office::list_legal_snippets_cmd,
+            commands::office::save_legal_snippet_cmd,
+            commands::office::delete_legal_snippet_cmd,
+            commands::office::export_legal_snippet_cmd,
+            commands::backup::create_encrypted_backup_cmd,
+            commands::backup::restore_encrypted_backup_cmd,
             commands::chat::chat_new_session,
             commands::chat::chat_sessions,
             commands::chat::chat_history,
@@ -200,6 +241,28 @@ pub fn run() {
             commands::export::export_report,
             commands::export::export_section,
             commands::convert::convert_file,
+            commands::review::compare_documents,
+            commands::review::analyze_document_risks,
+            commands::compare_decisions::extract_statutes_cmd,
+            commands::compare_decisions::get_statutes_db_cmd,
+            commands::compare_decisions::save_statutes_db_cmd,
+            commands::compare_decisions::reset_statutes_db_cmd,
+            commands::compare_decisions::compare_decisions_cmd,
+            commands::calculators::get_legal_rates,
+            commands::calculators::save_legal_rates,
+            commands::calculators::reset_legal_rates,
+            commands::calculators::calc_deadline,
+            commands::calculators::calc_labor,
+            commands::calculators::calc_fees,
+            commands::calculators::calc_interest,
+            commands::calculators::calc_enforcement,
+            commands::calculators::calc_mediation,
+            commands::calculators::calc_rent_cpi,
+            commands::calculators::export_legal_rates_file,
+            commands::calculators::import_legal_rates_file,
+            commands::anonymizer::anonymize_text_cmd,
+            commands::anonymizer::anonymize_file_cmd,
+            commands::anonymizer::export_anonymized_text,
             commands::bedesten_search::search_bedesten,
             commands::bedesten_search::get_bedesten_document,
             commands::yargitay_search::get_yargitay_document,
@@ -217,262 +280,15 @@ pub fn run() {
             commands::opencode::start_opencode_server,
             commands::embedding::prepare_embedding,
             commands::embedding::get_embedding_status,
-            auth_unlock,
-            auth_set_password,
-            auth_check,
-            auth_lock,
-            auth_ping_activity,
-            auth_check_session,
-            get_lockout_remaining,
-            log_audit_event,
+            commands::auth::auth_unlock,
+            commands::auth::auth_set_password,
+            commands::auth::auth_check,
+            commands::auth::auth_lock,
+            commands::auth::auth_ping_activity,
+            commands::auth::auth_check_session,
+            commands::auth::get_lockout_remaining,
+            commands::auth::log_audit_event,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
-}
-
-#[tauri::command]
-async fn auth_unlock(
-    state: tauri::State<'_, AppState>,
-    password: String,
-) -> Result<bool, String> {
-    {
-        let mut lockout = state.lockout_until.lock().unwrap();
-        if lockout.is_none() {
-            *lockout = commands::auth_guard::load_persisted_lockout(&state);
-        }
-        if let Some(until) = *lockout {
-            let remaining = until.saturating_duration_since(Instant::now());
-            if remaining > std::time::Duration::ZERO {
-                let secs = remaining.as_secs();
-                return Err(format!(
-                    "Çok fazla başarısız deneme. Lütfen {} saniye bekleyin.",
-                    secs
-                ));
-            }
-        }
-    }
-
-    let pwd = Zeroizing::new(password);
-    let stored_clone = {
-        let hash = state.password_hash.lock().unwrap();
-        hash.as_ref().map(|s| s.clone())
-    };
-    match stored_clone.as_ref() {
-        Some(stored) => {
-            let valid = core::encryption::EncryptionService::verify_password(&pwd, stored)
-                .map_err(|e| format!("Şifre doğrulama hatası: {}", e))?;
-            if valid {
-                let creds = AuthCredentials::load(&state.data_dir)
-                    .map_err(|e| format!("Kimlik bilgileri okunamadı: {}", e))?
-                    .ok_or_else(|| "Kimlik bilgileri bulunamadı.".to_string())?;
-
-                state.activate_session(&pwd, &creds)?;
-
-                *state.login_attempts.lock().unwrap() = 0;
-                *state.lockout_until.lock().unwrap() = None;
-                commands::auth_guard::clear_persisted_lockout(&state);
-                *state.is_authenticated.lock().unwrap() = true;
-                commands::auth_guard::reset_activity(&state);
-                state.audit.log_login_success();
-                Ok(true)
-            } else {
-                let mut attempts = state.login_attempts.lock().unwrap();
-                *attempts += 1;
-                state.audit.log_login_fail(*attempts);
-                if *attempts >= 5 {
-                    let until = Instant::now() + std::time::Duration::from_secs(300);
-                    *state.lockout_until.lock().unwrap() = Some(until);
-                    commands::auth_guard::persist_lockout(&state, until);
-                    drop(attempts);
-                    return Err(
-                        "5 başarısız deneme. Hesap 5 dakika süreyle kilitlenmiştir.".to_string(),
-                    );
-                }
-                Ok(false)
-            }
-        }
-        None => {
-            commands::auth_guard::validate_password_strength(&pwd)
-                .map_err(|e| format!("Zayıf şifre: {}", e))?;
-
-            let hashed = Zeroizing::new(
-                core::encryption::EncryptionService::hash_password(&pwd)
-                    .map_err(|e| format!("Şifre oluşturma hatası: {}", e))?,
-            );
-            let creds = AuthCredentials::create_new(&hashed);
-            creds
-                .save(&state.data_dir)
-                .map_err(|e| format!("Kimlik bilgileri kaydedilemedi: {}", e))?;
-
-            state.activate_session(&pwd, &creds)?;
-
-            *state.password_hash.lock().unwrap() = Some(hashed);
-            *state.is_authenticated.lock().unwrap() = true;
-            commands::auth_guard::reset_activity(&state);
-            state.audit.log_login_success();
-            Ok(true)
-        }
-    }
-}
-
-#[tauri::command]
-async fn auth_set_password(
-    state: tauri::State<'_, AppState>,
-    current_password: String,
-    new_password: String,
-) -> Result<bool, String> {
-    let has_password = state.password_hash.lock().unwrap().is_some();
-    if has_password {
-        commands::auth_guard::require_auth(&state)?;
-    }
-
-    commands::auth_guard::validate_password_strength(&new_password)?;
-
-    let current = Zeroizing::new(current_password);
-    let new = Zeroizing::new(new_password);
-
-    let hash = state.password_hash.lock().unwrap();
-    if let Some(stored) = hash.as_ref() {
-        let valid = core::encryption::EncryptionService::verify_password(&current, stored)
-            .map_err(|e| format!("Mevcut şifre doğrulama hatası: {}", e))?;
-        if !valid {
-            return Err("Mevcut şifre yanlış.".to_string());
-        }
-    }
-    drop(hash);
-
-    let new_hash = Zeroizing::new(
-        core::encryption::EncryptionService::hash_password(&new)
-            .map_err(|e| format!("Şifre oluşturma hatası: {}", e))?,
-    );
-
-    let loaded_creds = AuthCredentials::load(&state.data_dir)
-        .map_err(|e| format!("Kimlik bilgileri okunamadı: {}", e))?;
-    let mut creds = loaded_creds
-        .clone()
-        .unwrap_or_else(|| AuthCredentials::create_new(&new_hash));
-    creds.password_hash = new_hash.to_string();
-
-    if !*state.is_authenticated.lock().unwrap() {
-        // Kilit ekranından şifre değiştirme: hash'i değiştirip diskteki şifreli
-        // veriyi yeni anahtarla yeniden şifrelemezsek eski veriler açılamaz.
-        if loaded_creds.is_none() {
-            creds
-                .save(&state.data_dir)
-                .map_err(|e| format!("Kimlik bilgileri güncellenemedi: {}", e))?;
-            *state.password_hash.lock().unwrap() = Some(new_hash);
-            return Ok(true);
-        }
-
-        let salt = creds
-            .salt_bytes()
-            .map_err(|e| format!("Şifreleme tuzu okunamadı: {}", e))?;
-        let old_key = vault::derive_storage_key(&current, &salt)
-            .map_err(|e| format!("Depolama anahtarı türetilemedi: {}", e))?;
-        let new_key = vault::derive_storage_key(&new, &salt)
-            .map_err(|e| format!("Depolama anahtarı türetilemedi: {}", e))?;
-
-        let (db, vector_db) =
-            core::session::open_data_stores(&state.data_dir, &old_key)?;
-        let db = RwLock::new(db);
-        let vector_db = RwLock::new(vector_db);
-        core::session::seal_data_stores(&db, &vector_db, &state.data_dir, &new_key)?;
-
-        if let Err(e) = creds.save(&state.data_dir) {
-            // Kimlik bilgileri kaydedilemezse anahtarı geri al.
-            if let Ok((db, vector_db)) =
-                core::session::open_data_stores(&state.data_dir, &new_key)
-            {
-                let db = RwLock::new(db);
-                let vector_db = RwLock::new(vector_db);
-                let _ = core::session::seal_data_stores(
-                    &db,
-                    &vector_db,
-                    &state.data_dir,
-                    &old_key,
-                );
-            }
-            return Err(format!("Kimlik bilgileri güncellenemedi: {}", e));
-        }
-
-        *state.password_hash.lock().unwrap() = Some(new_hash);
-        return Ok(true);
-    }
-
-    // Oturum açıkken şifre değiştiğinde diskteki veriler yeni anahtarla yeniden
-    // şifrelenmeli; aksi halde kilit açıldığında eski veriler çözülemez.
-    let salt = creds
-        .salt_bytes()
-        .map_err(|e| format!("Şifreleme tuzu okunamadı: {}", e))?;
-    let new_key = vault::derive_storage_key(&new, &salt)
-        .map_err(|e| format!("Depolama anahtarı türetilemedi: {}", e))?;
-
-    state.rekey_session(&new_key)?;
-
-    if let Err(e) = creds.save(&state.data_dir) {
-        // Kimlik bilgileri kaydedilemezse anahtarı geri al (eski şifreyle açılabilir kalsın).
-        if let Ok(rollback_key) = vault::derive_storage_key(&current, &salt) {
-            let _ = state.rekey_session(&rollback_key);
-        }
-        return Err(format!("Kimlik bilgileri güncellenemedi: {}", e));
-    }
-
-    *state.password_hash.lock().unwrap() = Some(new_hash);
-
-    Ok(true)
-}
-
-#[tauri::command]
-async fn auth_check(state: tauri::State<'_, AppState>) -> Result<bool, String> {
-    let hash = state.password_hash.lock().unwrap();
-    Ok(hash.is_some())
-}
-
-#[tauri::command]
-async fn auth_lock(state: tauri::State<'_, AppState>) -> Result<(), String> {
-    commands::auth_guard::seal_session_data(&state)?;
-    *state.is_authenticated.lock().unwrap() = false;
-    state
-        .audit
-        .log(crate::models::AuditEventType::AppLock, Some("manual_lock"));
-    Ok(())
-}
-
-#[tauri::command]
-async fn auth_ping_activity(state: tauri::State<'_, AppState>) -> Result<(), String> {
-    commands::auth_guard::touch_activity(&state)
-}
-
-#[tauri::command]
-async fn auth_check_session(state: tauri::State<'_, AppState>) -> Result<bool, String> {
-    Ok(commands::auth_guard::check_session(&state).is_ok())
-}
-
-#[tauri::command]
-async fn log_audit_event(
-    state: tauri::State<'_, AppState>,
-    event_type: String,
-    details: Option<String>,
-) -> Result<(), String> {
-    commands::auth_guard::require_auth(&state)?;
-
-    let event = match event_type.as_str() {
-        "app_lock" => crate::models::AuditEventType::AppLock,
-        "settings_change" => crate::models::AuditEventType::SettingsChange,
-        _ => return Err(format!("Unknown audit event: {}", event_type)),
-    };
-    state.audit.log(event, details.as_deref());
-    Ok(())
-}
-
-#[tauri::command]
-async fn get_lockout_remaining(state: tauri::State<'_, AppState>) -> Result<u64, String> {
-    let lockout = state.lockout_until.lock().unwrap();
-    match *lockout {
-        Some(until) => {
-            let remaining = until.saturating_duration_since(Instant::now());
-            Ok(remaining.as_secs())
-        }
-        None => Ok(0),
-    }
 }

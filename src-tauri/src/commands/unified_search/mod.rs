@@ -1,15 +1,18 @@
+mod providers;
+
 use tauri::State;
 
-use crate::core::rag::hybrid::{self, bedesten_rank_score, score_to_percent};
-use crate::core::yargitay::client::map_daire_code;
+use crate::core::rag::hybrid::score_to_percent;
 use crate::models::{Decision, DecisionSource, SearchResult, UnifiedSearchOutput};
 use crate::AppState;
 
+use providers::fetch_bedesten_results;
+
 const LOCAL_CANDIDATES: u32 = 30;
 const FINAL_LIMIT: usize = 20;
-const YARGITAY_PAGE_SIZE: u32 = 10;
-const MAX_SEARCH_PHRASE_CHARS: usize = 500;
 
+// Tauri IPC komut imzası frontend çağrısıyla eşleşir.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn search_unified(
     state: State<'_, AppState>,
@@ -27,7 +30,9 @@ pub async fn search_unified(
 
     let sanitized = crate::utils::sanitize_query(&query);
     if sanitized.is_empty() {
-        return Err("Sorgu boş olamaz. Lütfen dava özetinizi veya anahtar kelimeleri girin.".to_string());
+        return Err(
+            "Sorgu boş olamaz. Lütfen dava özetinizi veya anahtar kelimeleri girin.".to_string(),
+        );
     }
 
     if sanitized.chars().count() < 10 {
@@ -38,59 +43,20 @@ pub async fn search_unified(
     }
 
     let courts = court_types.unwrap_or_else(|| vec!["YARGITAYKARARI".to_string()]);
-    let search_yargitay = courts.iter().any(|c| c == "YARGITAYKARARI");
-    let bedesten_courts: Vec<String> = courts
-        .into_iter()
-        .filter(|c| c != "YARGITAYKARARI")
-        .collect();
 
     let mut merged: Vec<SearchResult> = Vec::new();
     let mut has_more = false;
-    let has_filters = daire.is_some() || year_start.is_some() || year_end.is_some();
 
     // Yerel vektörel (semantic) arama — Candle + all-MiniLM-L6-v2.
     let local = local_semantic_results(&state, &sanitized, LOCAL_CANDIDATES).await;
     let use_local_semantic = !local.is_empty();
     merged.extend(local);
 
-    let yargitay_max_pages = if page > 1 {
-        1
-    } else if has_filters {
-        3
-    } else {
-        1
-    };
-
-    if search_yargitay {
-        match fetch_yargitay_results(
-            &state,
-            &sanitized,
-            daire.as_deref(),
-            year_start,
-            year_end,
-            page,
-            yargitay_max_pages,
-        )
-        .await
-        {
-            Ok((mut yargitay, more)) => {
-                merged.append(&mut yargitay);
-                has_more = has_more || more;
-            }
-            Err(e) => {
-                tracing::error!("Yargıtay araması başarısız: {}", e);
-                if bedesten_courts.is_empty() {
-                    return Err(e);
-                }
-            }
-        }
-    }
-
-    if !bedesten_courts.is_empty() {
+    if !courts.is_empty() {
         match fetch_bedesten_results(
             &state,
             &sanitized,
-            Some(bedesten_courts),
+            Some(courts),
             daire.as_deref(),
             year_start,
             year_end,
@@ -206,7 +172,7 @@ fn hit_to_search_result(
         }
         None => Decision {
             id: decision_id,
-            case_id: 0,
+            case_id: None,
             source: if meta.source == "user_uploaded" {
                 DecisionSource::UserUploaded
             } else {
@@ -233,192 +199,12 @@ fn hit_to_search_result(
     })
 }
 
-fn clip_search_phrase(query: &str, max_chars: usize) -> String {
-    if query.chars().count() <= max_chars {
-        query.to_string()
-    } else {
-        query.chars().take(max_chars).collect()
-    }
-}
-
 fn online_priority(result: &SearchResult) -> u8 {
     match result.online_source.as_deref() {
         Some("yargitay") => 2,
         Some("bedesten") => 1,
         _ => 0,
     }
-}
-
-fn decision_matches_daire_filter(
-    decision_daire: Option<&str>,
-    filter_daire: Option<&str>,
-) -> bool {
-    let Some(expected) = filter_daire else {
-        return true;
-    };
-    decision_daire.is_some_and(|d| d == expected)
-}
-
-async fn fetch_yargitay_results(
-    state: &AppState,
-    query: &str,
-    daire: Option<&str>,
-    year_start: Option<i32>,
-    year_end: Option<i32>,
-    page: u32,
-    max_pages: u32,
-) -> Result<(Vec<SearchResult>, bool), String> {
-    let (hukuk, ceza, kurul) = daire
-        .map(map_daire_code)
-        .unwrap_or((None, None, None));
-    let expected_daire = hukuk
-        .as_ref()
-        .or(ceza.as_ref())
-        .or(kurul.as_ref())
-        .cloned()
-        .or_else(|| daire.map(str::to_string));
-
-    let search_phrase = clip_search_phrase(query.trim(), MAX_SEARCH_PHRASE_CHARS);
-
-    let yargitay = state
-        .yargitay_client
-        .search_decisions(
-            &search_phrase,
-            hukuk.as_deref(),
-            ceza.as_deref(),
-            kurul.as_deref(),
-            year_start,
-            year_end,
-            page,
-            YARGITAY_PAGE_SIZE,
-            max_pages,
-        )
-        .await
-        .map_err(|e| format!("Yargıtay arama hatası: {}", e))?;
-
-    let has_more = yargitay.total_records > (page as i64 + max_pages as i64 - 1) * YARGITAY_PAGE_SIZE as i64;
-
-    let mut results = Vec::new();
-    for (index, d) in yargitay.decisions.iter().enumerate() {
-        if !decision_matches_daire_filter(d.daire.as_deref(), expected_daire.as_deref()) {
-            continue;
-        }
-
-        let karar_tarihi = d
-            .kararTarihi
-            .as_deref()
-            .and_then(crate::commands::bedesten_search::parse_turkish_date);
-
-        if !crate::commands::bedesten_search::decision_matches_year_range(
-            karar_tarihi,
-            year_start,
-            year_end,
-        ) {
-            continue;
-        }
-
-        let rank_score = bedesten_rank_score(index);
-
-        let decision = Decision {
-            id: d.id.parse().unwrap_or(0),
-            case_id: 0,
-            source: DecisionSource::Yargitay,
-            esas_no: d.esasNo.clone(),
-            karar_no: d.kararNo.clone(),
-            karar_tarihi,
-            daire: d.daire.clone(),
-            summary: None,
-            ratio_decidendi: None,
-            similarity_score: Some(rank_score),
-            created_at: chrono::Utc::now(),
-        };
-
-        results.push(SearchResult {
-            similarity_percent: score_to_percent(rank_score),
-            snippet: d
-                .arananKelime
-                .as_deref()
-                .map(|s| crate::utils::truncate_text(s, 200))
-                .unwrap_or_default(),
-            decision,
-            online_source: Some("yargitay".to_string()),
-        });
-    }
-
-    Ok((results, has_more))
-}
-
-async fn fetch_bedesten_results(
-    state: &AppState,
-    query: &str,
-    court_types: Option<Vec<String>>,
-    daire: Option<&str>,
-    year_start: Option<i32>,
-    year_end: Option<i32>,
-    page: u32,
-) -> Result<(Vec<SearchResult>, bool), String> {
-    let bedesten = state
-        .bedesten_client
-        .search_documents(query, court_types, daire, year_start, year_end, page)
-        .await
-        .map_err(|e| format!("Bedesten arama hatası: {}", e))?;
-
-    let has_more = bedesten.totalRecords > page as i64 * 10;
-
-    let mut results = Vec::new();
-    for (index, d) in bedesten.decisions.iter().enumerate() {
-        let source = match d.itemType.as_ref().map(|t| t.name.as_str()) {
-            Some("DANISTAYKARAR") => DecisionSource::Danistay,
-            Some("YERELHUKUK") | Some("ISTINAFHUKUK") => DecisionSource::Bam,
-            _ => DecisionSource::Yargitay,
-        };
-
-        let karar_tarihi = d
-            .kararTarihiStr
-            .as_deref()
-            .and_then(crate::commands::bedesten_search::parse_turkish_date);
-
-        if !crate::commands::bedesten_search::decision_matches_year_range(
-            karar_tarihi,
-            year_start,
-            year_end,
-        ) {
-            continue;
-        }
-
-        let rank_score = bedesten_rank_score(index);
-        let metadata_boost = hybrid::keyword_score_for_fields(
-            query,
-            d.esasNo.as_deref(),
-            d.kararNo.as_deref(),
-            d.birimAdi.as_deref(),
-            "",
-        );
-        let score = hybrid::hybrid_score(rank_score, metadata_boost);
-
-        let decision = Decision {
-            id: d.documentId.parse().unwrap_or(0),
-            case_id: 0,
-            source,
-            esas_no: d.esasNo.clone(),
-            karar_no: d.kararNo.clone(),
-            karar_tarihi,
-            daire: d.birimAdi.clone(),
-            summary: None,
-            ratio_decidendi: None,
-            similarity_score: Some(score),
-            created_at: chrono::Utc::now(),
-        };
-
-        results.push(SearchResult {
-            similarity_percent: score_to_percent(score),
-            snippet: String::new(),
-            decision,
-            online_source: Some("bedesten".to_string()),
-        });
-    }
-
-    Ok((results, has_more))
 }
 
 /// Yalnızca çevrimiçi veya yalnızca yerel sonuçları filtreler.

@@ -148,3 +148,39 @@ fn validate_input_path_rejects_unknown_extension() {
     let _ = fs::remove_file(&path);
     assert!(err.contains("Desteklenmeyen"));
 }
+
+#[test]
+fn builds_valid_docx_roundtrip_with_turkish_and_xml_chars() {
+    let title = "İçtihat Özeti — ğüşöçıİĞÜŞÖÇ";
+    let body = "Karşılaştırma: A & B < C > \"D\" 'E'\nİkinci satır";
+    let bytes = kukla_lib::commands::export::render::build_docx_bytes(body, Some(title))
+        .expect("DOCX üretilmeli");
+
+    let path = temp_file("docx", &bytes);
+    let text = read_docx_text(&path).expect("Üretilen DOCX okunmalı");
+    let _ = fs::remove_file(&path);
+
+    assert!(text.contains(title), "başlık eksik: {}", text);
+    assert!(text.contains(r#"A & B < C > "D" 'E'"#), "XML kaçışı bozuk: {}", text);
+    assert!(text.contains("İkinci satır"), "ikinci satır eksik: {}", text);
+}
+
+#[test]
+fn builds_valid_pdf_and_extracts_text() {
+    let bytes = kukla_lib::commands::export::render::build_pdf_bytes("Kukla PDF Test\nİkinci satır")
+        .expect("PDF üretilmeli");
+    assert!(bytes.starts_with(b"%PDF-"), "PDF başlığı eksik");
+
+    let path = temp_file("pdf", &bytes);
+    let valid = kukla_lib::core::pdf::PdfProcessor::validate(&path).expect("PDF doğrulanmalı");
+    let extracted =
+        kukla_lib::core::pdf::PdfProcessor::extract_text(&path).expect("PDF metni çıkarılmalı");
+    let _ = fs::remove_file(&path);
+
+    assert!(valid);
+    assert!(
+        extracted.text.contains("Kukla PDF Test"),
+        "çıkarılan PDF metni bekleneni içermiyor: {:?}",
+        extracted.text
+    );
+}

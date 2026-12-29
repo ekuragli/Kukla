@@ -50,3 +50,41 @@ fn delete_by_decision_id_removes_matching_chunks() {
     assert_eq!(removed, 1);
     assert_eq!(store.count().unwrap(), 0);
 }
+
+#[test]
+fn batch_insert_dedupe_lookup_and_prune_oldest_online_decisions() {
+    let store = InMemoryVectorSearch::new();
+    let embedding = vec![1.0, 0.0, 0.0];
+
+    let mut batch = Vec::new();
+    for decision_id in 1..=4 {
+        let mut meta = sample_metadata(&format!("c_{}", decision_id), "bedesten_online");
+        meta.metadata_json = kukla_lib::utils::chunk_meta::build_metadata_json(
+            decision_id,
+            serde_json::json!({ "document_id": format!("doc-{}", decision_id) }),
+        );
+        batch.push((meta.id.clone(), embedding.clone(), meta));
+    }
+
+    let mut personal = sample_metadata("personal_1", "user_uploaded");
+    personal.metadata_json =
+        kukla_lib::utils::chunk_meta::build_metadata_json(10, serde_json::json!({}));
+    batch.push((personal.id.clone(), embedding.clone(), personal));
+
+    let inserted = store.insert_chunks_batch(batch).unwrap();
+    assert_eq!(inserted, 5);
+    assert_eq!(
+        store.find_decision_id_by_document_id("doc-2"),
+        Some(2)
+    );
+    assert!(store.has_decision_id(2));
+
+    // En fazla 2 çevrimiçi karar tutulsun: en eski 1 ve 2 silinmeli, 3, 4 ve kişisel (10) kalmalı.
+    let evicted = store.prune_source_to_max_decisions("bedesten_online", 2);
+    assert_eq!(evicted, vec![1, 2]);
+    assert!(!store.has_decision_id(1));
+    assert!(!store.has_decision_id(2));
+    assert!(store.has_decision_id(3));
+    assert!(store.has_decision_id(4));
+    assert!(store.has_decision_id(10));
+}

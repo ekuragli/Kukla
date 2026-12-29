@@ -11,6 +11,7 @@ use crate::AppState;
 /// Sunucuya erişilebildiğinden emin değilse önce `ensure_server` çağrılmalıdır.
 pub fn client() -> OpencodeClient {
     OpencodeClient::from_setting(&crate::core::opencode_server::resolved_url())
+        .with_password(crate::core::opencode_server::runtime_password())
 }
 
 /// Doğrudan sunucuyu çalıştırır (kullanıcının kendi sunucusu varsa ona dokunmaz).
@@ -68,59 +69,41 @@ static CANCELLED_SESSIONS: std::sync::LazyLock<
     std::sync::Mutex<std::collections::HashSet<String>>,
 > = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashSet::new()));
 
-/// Ayarlar'da model seçilmediyse veya seçilen model hata verirse denenilen
-/// yedekler. Ölçüm: space-bunny ~10 sn, big-pickle ~12 sn özet üretimi;
-/// `exo-free` 503, `mimo-v2.6` tek istekte 100 sn'ye kadar çıkıyor.
-const FALLBACK_MODELS: &[&str] = &[
-    "opencode/space-bunny-free",
-    "opencode/big-pickle",
-    "opencode/mimo-v2.6-flash-free",
-];
-
-/// Ayarlar'da model seçilmediyse sunucunun kendi listesinden ilk model.
-///
-/// Yedek model listesine düşmek yerine kullanıcının sunucusundaki gerçek bir
-/// model seçilir; böylece "model bulunamadı" hataları azalır.
+/// Ayarlar'da model seçilmediyse sunucunun kendi listesinden ilk model (`None` önbelleklenmez).
 async fn first_server_model() -> Option<String> {
-    static CACHE: LazyLock<std::sync::RwLock<Option<Option<String>>>> =
+    static CACHE: LazyLock<std::sync::RwLock<Option<String>>> =
         LazyLock::new(|| std::sync::RwLock::new(None));
     if let Ok(guard) = CACHE.read() {
         if let Some(cached) = guard.as_ref() {
-            return cached.clone();
+            return Some(cached.clone());
         }
     }
-    let model = client().list_models().await.into_iter().find(|m| m.enabled).map(|m| m.label());
-    if let Ok(mut guard) = CACHE.write() {
-        *guard = Some(model.clone());
+    let model = client()
+        .list_models()
+        .await
+        .into_iter()
+        .find(|m| m.enabled)
+        .map(|m| m.label());
+    if let Some(ref found) = model {
+        if let Ok(mut guard) = CACHE.write() {
+            *guard = Some(found.clone());
+        }
     }
     model
 }
 
-/// Denenecek model sırası: Ayarlar'daki seçim + sunucunun ilk modeli +
-/// yedekler (en fazla 2 deneme, ikinci deneme gecikmeyi kabul edilebilir tutar).
-async fn model_chain(state: &AppState) -> Vec<String> {
-    let mut chain: Vec<String> = Vec::new();
+/// Denenecek model sırası: Ayarlar'daki seçim (veya sunucunun ilk modeli) + `None` (sunucu varsayılanı).
+async fn model_chain(state: &AppState) -> Vec<Option<String>> {
+    let mut chain: Vec<Option<String>> = Vec::new();
     if let Some(model) = selected_model(state) {
-        chain.push(model);
+        chain.push(Some(model));
+    } else if let Some(model) = first_server_model().await {
+        tracing::info!("Ayarlar'da model seçilmedi; sunucunun ilk modeli kullanılıyor: {}", model);
+        chain.push(Some(model));
     } else {
-        match first_server_model().await {
-            Some(model) => {
-                tracing::info!("Ayarlar'da model seçilmedi; sunucunun ilk modeli kullanılıyor: {}", model);
-                chain.push(model);
-            }
-            None => {
-                tracing::warn!(
-                    "Ayarlar'da model seçilmedi ve sunucudan model alınamadı; hızlı yedek kullanılıyor: {}",
-                    FALLBACK_MODELS[0]
-                );
-            }
-        }
+        tracing::warn!("Ayarlar'da model seçilmedi ve model listesi alınamadı; sunucu varsayılanı kullanılıyor.");
     }
-    for model in FALLBACK_MODELS {
-        if !chain.iter().any(|existing| existing == model) {
-            chain.push((*model).to_string());
-        }
-    }
+    chain.push(None);
     chain.truncate(2);
     chain
 }
@@ -167,9 +150,62 @@ pub async fn run_prompt_streaming(
     request_id: Option<&str>,
     budget: PromptBudget,
 ) -> Result<ChatReply, String> {
+    if let Ok(Some(backend)) = crate::commands::cloud::resolve_cloud_backend(state) {
+        return run_cloud_prompt(state, &backend, prompt, request_id, budget).await;
+    }
     run_prompt_streaming_with_session(state, prompt, request_id, budget, None)
         .await
         .map(|(reply, _session)| reply)
+}
+
+async fn run_cloud_prompt(
+    state: &AppState,
+    backend: &crate::commands::cloud::CloudBackend,
+    prompt: &str,
+    request_id: Option<&str>,
+    budget: PromptBudget,
+) -> Result<ChatReply, String> {
+    let request_key = request_id
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("cloud_{}", uuid::Uuid::new_v4().simple()));
+    emit_ai_event(
+        state,
+        "ai://session",
+        serde_json::json!({ "requestId": request_id, "sessionId": request_key }),
+    );
+    let app = state.app_handle.lock().ok().and_then(|g| g.clone());
+    let progress_req = request_id.map(str::to_string);
+    let mut on_delta = move |full: &str| {
+        if let Some(app) = app.as_ref() {
+            let _ = app.emit(
+                "ai://progress",
+                serde_json::json!({ "requestId": progress_req, "text": full }),
+            );
+        }
+    };
+    let client = crate::core::cloud_llm::CloudClient::new(
+        &backend.base_url,
+        &backend.api_key,
+        &backend.model,
+    );
+    let cancel_key = request_key.clone();
+    let cancelled = move || is_cancelled(&cancel_key);
+    let msgs = [crate::core::cloud_llm::ChatCompletionMessage::user(prompt)];
+    let run = client.chat_streaming(&msgs, &mut on_delta, &cancelled);
+    let result = match tokio::time::timeout(budget.total, run).await {
+        Ok(res) => res,
+        Err(_) => Err(format!(
+            "Bulut sağlayıcısı {} saniyede yanıt vermedi.",
+            budget.total.as_secs()
+        )),
+    };
+    clear_cancelled(&request_key);
+    let reply = result?;
+    Ok(ChatReply {
+        text: reply.text,
+        model: reply.model,
+        agent: Some(backend.provider.clone()),
+    })
 }
 
 /// Oturum korumalı akış (sohbet için).
@@ -210,10 +246,11 @@ pub async fn run_prompt_streaming_with_session(
             state,
             prompt,
             request_id,
-            model,
+            model.as_deref(),
             &current_session,
             attempt_session,
         );
+        let model_label = model.as_deref().unwrap_or("varsayılan");
         match tokio::time::timeout(attempt_cap, run).await {
             Ok(Ok(reply)) => {
                 let used_session = current_session
@@ -223,7 +260,7 @@ pub async fn run_prompt_streaming_with_session(
                 return Ok((reply, used_session));
             }
             Ok(Err(error)) => {
-                tracing::warn!("İstek model '{}' ile başarısız: {}", model, error);
+                tracing::warn!("İstek model '{}' ile başarısız: {}", model_label, error);
                 last_error = error.clone();
                 if !is_retryable(&error) || index + 1 >= chain.len() {
                     break;
@@ -232,12 +269,12 @@ pub async fn run_prompt_streaming_with_session(
             Err(_elapsed) => {
                 tracing::warn!(
                     "Model '{}' {} saniyede bitiremedi; yedeğe geçiliyor",
-                    model,
+                    model_label,
                     attempt_cap.as_secs()
                 );
                 last_error = format!(
                     "Model {} {} saniyede yanıt vermedi.",
-                    model,
+                    model_label,
                     attempt_cap.as_secs()
                 );
                 let session_id = current_session
@@ -253,13 +290,13 @@ pub async fn run_prompt_streaming_with_session(
             }
         }
 
-        let next = &chain[index + 1];
+        let next = chain[index + 1].as_deref().unwrap_or("varsayılan");
         emit_ai_event(
             state,
             "ai://retry",
             serde_json::json!({
                 "requestId": request_id,
-                "failedModel": model,
+                "failedModel": model_label,
                 "nextModel": next,
                 "error": last_error,
             }),
@@ -273,14 +310,14 @@ async fn run_prompt_once(
     state: &AppState,
     prompt: &str,
     request_id: Option<&str>,
-    model: &str,
+    model: Option<&str>,
     session_slot: &std::sync::Mutex<Option<String>>,
     existing_session: Option<&str>,
 ) -> Result<ChatReply, String> {
     let client = client();
     let (session_id, reused) = match existing_session {
         Some(id) => (id.to_string(), true),
-        None => (client.create_session(Some(model)).await?, false),
+        None => (client.create_session(model).await?, false),
     };
     if reused {
         tracing::debug!("Mevcut opencode oturumu kullanılıyor: {}", session_id);
@@ -297,7 +334,7 @@ async fn run_prompt_once(
 
     let app = state.app_handle.lock().ok().and_then(|guard| guard.clone());
     let progress_request = request_id.map(str::to_string);
-    let progress_model = model.to_string();
+    let progress_model = model.unwrap_or("varsayılan").to_string();
     let on_progress = move |_session: &str, text: &str| {
         if let Some(app) = app.as_ref() {
             let _ = app.emit(
@@ -355,6 +392,7 @@ pub async fn abort_ai_request(
     state: State<'_, AppState>,
     session_id: String,
 ) -> Result<(), String> {
+    crate::commands::auth_guard::require_auth(&state)?;
     CANCELLED_SESSIONS.lock().unwrap().insert(session_id.clone());
     emit_ai_event(
         &state,

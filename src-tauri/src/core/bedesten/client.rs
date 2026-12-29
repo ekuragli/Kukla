@@ -75,11 +75,12 @@ impl BedestenClient {
                 tokio::time::sleep(std::time::Duration::from_secs(2u64.pow(attempt))).await;
             }
 
+            let cleaned_phrase = sanitize_bedesten_phrase(phrase);
             let data = BedestenSearchData {
                 pageSize: 10,
                 pageNumber: page,
                 itemTypeList: court_types.clone().unwrap_or_else(|| vec!["YARGITAYKARARI".to_string(), "DANISTAYKARAR".to_string()]),
-                phrase: phrase.to_string(),
+                phrase: cleaned_phrase,
                 birimAdi: birim_adi.map(map_chamber_code).filter(|s| s != "ALL" && !s.is_empty()),
                 kararTarihiStart: year_start.map(|y| format!("01.01.{y}")),
                 kararTarihiEnd: year_end.map(|y| format!("31.12.{y}")),
@@ -251,6 +252,9 @@ fn map_chamber_code(code: &str) -> String {
         "C23" => "23. Ceza Dairesi".to_string(),
         "HGK" => "Hukuk Genel Kurulu".to_string(),
         "CGK" => "Ceza Genel Kurulu".to_string(),
+        "BGK" => "Büyük Genel Kurulu".to_string(),
+        "HCBK" => "Hukuk Daireleri Başkanlar Kurulu".to_string(),
+        "CCBK" => "Ceza Daireleri Başkanlar Kurulu".to_string(),
         _ => code.to_string(),
     }
 }
@@ -296,4 +300,39 @@ fn simple_html_to_text(html: &str) -> String {
         .filter(|l| !l.is_empty())
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Bedesten API yalnız harf/rakam ve boşluk kabul ettiğinden noktalama işaretlerini temizler.
+pub fn sanitize_bedesten_phrase(raw: &str) -> String {
+    const MAX_PHRASE_CHARS: usize = 500;
+    let normalized: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c.is_whitespace() {
+                c
+            } else {
+                ' '
+            }
+        })
+        .collect();
+    normalized
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(MAX_PHRASE_CHARS)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sanitize_bedesten_phrase;
+
+    #[test]
+    fn sanitizes_punctuation_for_bedesten_phrase() {
+        assert_eq!(
+            sanitize_bedesten_phrase("Kıdem tazminatı, TBK m. 138 (2023/456)!"),
+            "Kıdem tazminatı TBK m 138 2023 456"
+        );
+    }
 }

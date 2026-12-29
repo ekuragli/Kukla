@@ -1,4 +1,6 @@
-use kukla_lib::core::encryption::vault::{seal_data_files, unlock_data_files};
+use kukla_lib::core::encryption::vault::{
+    has_unsealed_plaintext, seal_data_files, unlock_data_files,
+};
 use std::fs;
 
 fn temp_dir(tag: &str) -> std::path::PathBuf {
@@ -52,6 +54,29 @@ fn seal_only_seals_existing_files() {
     assert!(dir.join("kukla.db.enc").exists());
     assert!(!dir.join("vectors.bin").exists());
     assert!(!dir.join("vectors.bin.enc").exists());
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn seal_cleans_ephemeral_tmp_html_and_orphan_tmp_files() {
+    let dir = temp_dir("rekey_cleanup");
+    let tmp_dir = dir.join("tmp");
+    fs::create_dir_all(&tmp_dir).unwrap();
+    fs::write(tmp_dir.join("kukla_karar.html"), b"<html>karar</html>").unwrap();
+    fs::write(dir.join("kukla.db.enc.tmp"), b"yarim-yazma").unwrap();
+    fs::write(dir.join("audit.enc.tmp"), b"yarim-audit").unwrap();
+    fs::write(dir.join("kukla.db"), b"db-verisi").unwrap();
+    fs::write(dir.join("kukla.db.enc"), b"eski-sifreli").unwrap();
+
+    assert!(has_unsealed_plaintext(&dir));
+
+    seal_data_files(&dir, &[7u8; 32]).unwrap();
+
+    assert!(!tmp_dir.exists());
+    assert!(!dir.join("kukla.db.enc.tmp").exists());
+    assert!(!dir.join("audit.enc.tmp").exists());
+    assert!(!has_unsealed_plaintext(&dir));
 
     let _ = fs::remove_dir_all(&dir);
 }

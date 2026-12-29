@@ -16,6 +16,8 @@ const MAX_DECISION_CONTEXT_CHARS: usize = 6_000;
 /// Karar özeti (YZ) zaten dilekçe prompt'una ekleniyorsa karar metnini daha agresif kırp.
 const MAX_DECISION_CONTEXT_WITH_SUMMARY_CHARS: usize = 4_000;
 
+// Tauri IPC komut imzası frontend çağrısıyla eşleşir.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn generate_petition_draft(
     state: State<'_, AppState>,
@@ -115,6 +117,11 @@ pub async fn generate_petition_draft(
         return Err("Model boş dilekçe taslağı döndürdü. Tekrar deneyin.".to_string());
     }
 
+    let hmk_checklist = crate::core::rag::citation_format::evaluate_hmk_checklist(
+        &draft,
+        petition_type.as_str(),
+    );
+
     Ok(PetitionDraftResponse {
         draft,
         cited_decisions: String::new(),
@@ -122,6 +129,124 @@ pub async fn generate_petition_draft(
         hallucination_score: payload.hallucination_score.clamp(0.0, 1.0),
         template_type: petition_type.as_str().to_string(),
         template_label: petition_type.label().to_string(),
+        hmk_checklist: Some(hmk_checklist),
+    })
+}
+
+/// Dava klasöründeki 1–5 seçili içtihat ve dosya notlarıyla birleşik dilekçe taslağı üretir.
+#[tauri::command]
+pub async fn generate_case_petition_draft(
+    state: State<'_, AppState>,
+    folder_id: i64,
+    decision_ids: Vec<i64>,
+    case_facts: String,
+    petition_type: Option<String>,
+    request_id: Option<String>,
+) -> Result<PetitionDraftResponse, String> {
+    crate::commands::auth_guard::require_auth(&state)?;
+    if decision_ids.is_empty() || decision_ids.len() > 5 {
+        return Err("Lütfen en az 1, en fazla 5 içtihat seçin.".to_string());
+    }
+
+    let petition_type = petition_templates::parse_petition_type(
+        petition_type.as_deref().unwrap_or("dava"),
+    )?;
+
+    let (folder_notes, selected) = {
+        let db = state.db.read().map_err(|_| "Veritabanı kilitli.".to_string())?;
+        let folder = db
+            .list_case_folders()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .find(|f| f.id == folder_id)
+            .ok_or_else(|| "Dava dosyası bulunamadı.".to_string())?;
+        let decisions = db
+            .list_case_decisions(folder_id)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .filter(|d| decision_ids.contains(&d.id))
+            .collect::<Vec<_>>();
+        (folder.notes, decisions)
+    };
+
+    if selected.is_empty() {
+        return Err("Seçilen kararlar dosyada bulunamadı.".to_string());
+    }
+
+    let mut citations = Vec::new();
+    let mut context_blocks = Vec::new();
+    for (idx, d) in selected.iter().enumerate() {
+        let cite = crate::core::rag::citation_format::format_standard_citation(
+            &d.source,
+            &d.daire,
+            &d.esas_no,
+            &d.karar_no,
+            &d.karar_tarihi,
+        );
+        citations.push(format!("{}. {} ({})", idx + 1, cite, d.stance));
+        let body = if d.full_text.trim().is_empty() {
+            d.snippet.as_str()
+        } else {
+            d.full_text.as_str()
+        };
+        let snippet = crate::utils::truncate_prompt_text(body, 1_500);
+        context_blocks.push(format!("[Karar {} — {} | Yön: {}]\n{}", idx + 1, cite, d.stance, snippet));
+    }
+
+    let combined_facts = if folder_notes.trim().is_empty() {
+        case_facts.trim().to_string()
+    } else {
+        format!("{}\n\nDosya Notları:\n{}", case_facts.trim(), folder_notes.trim())
+    };
+    let combined_facts = crate::utils::truncate_prompt_text(&combined_facts, MAX_CASE_FACTS_CHARS);
+    let combined_citation = citations.join("\n");
+    let combined_context = context_blocks.join("\n\n");
+
+    let prompt = build_petition_prompt(
+        &petition_type,
+        &combined_facts,
+        &combined_context,
+        &combined_citation,
+        None,
+        None,
+    );
+
+    state.audit.log(
+        crate::models::AuditEventType::PetitionDraft,
+        Some(&format!("case_folder_{}_{}", folder_id, petition_type.as_str())),
+    );
+
+    let reply = crate::commands::opencode::run_prompt_streaming(
+        &state,
+        &prompt,
+        request_id.as_deref(),
+        crate::commands::opencode::PromptBudget::PETITION,
+    )
+    .await?;
+
+    let payload = extract_draft_json(&reply.text);
+    let draft = if payload.draft.trim().is_empty() {
+        strip_code_fence(reply.text.trim())
+    } else {
+        payload.draft.trim().to_string()
+    };
+    if draft.trim().is_empty() {
+        return Err("Model boş dilekçe taslağı döndürdü. Tekrar deneyin.".to_string());
+    }
+
+    let hmk_checklist = crate::core::rag::citation_format::evaluate_hmk_checklist(
+        &draft,
+        petition_type.as_str(),
+    );
+
+    Ok(PetitionDraftResponse {
+        draft,
+        cited_decisions: combined_citation,
+        disclaimer: "Bu metin YZ destekli çoklu içtihatlı taslaktır. Kullanılmadan önce avukat tarafından gözden geçirilmelidir.".to_string(),
+        hallucination_score: payload.hallucination_score.clamp(0.0, 1.0),
+        template_type: petition_type.as_str().to_string(),
+        template_label: petition_type.label().to_string(),
+        hmk_checklist: Some(hmk_checklist),
     })
 }
 
@@ -204,6 +329,7 @@ fn strip_code_fence(text: &str) -> String {
 
 #[tauri::command]
 pub fn export_petition_draft(
+    state: State<'_, AppState>,
     draft: String,
     cited_decisions: Option<String>,
     disclaimer: Option<String>,
@@ -211,12 +337,15 @@ pub fn export_petition_draft(
     format: String,
     template_label: Option<String>,
 ) -> Result<String, String> {
+    crate::commands::auth_guard::require_auth(&state)?;
+
     let trimmed = draft.trim();
     if trimmed.is_empty() {
         return Err("Dışa aktarılacak dilekçe taslağı boş.".to_string());
     }
 
     let target = crate::commands::export::parse_export_target(&format)?;
+    state.audit.log_export(&format);
 
     let title = template_label
         .as_deref()

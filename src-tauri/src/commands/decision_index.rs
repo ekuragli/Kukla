@@ -3,6 +3,10 @@ use tauri::State;
 use crate::models::{AuditEventType, ChunkMetadata, DecisionSource, NewDecision};
 use crate::AppState;
 
+/// Çevrimiçi görüntülenen kararlardan vektör deposunda tutulacak azami karar sayısı.
+/// Sınır aşıldığında en eski çevrimiçi kararlar otomatik olarak temizlenir.
+const MAX_ONLINE_CACHED_DECISIONS: usize = 200;
+
 /// Çevrimiçi dokümanların vektör indeksini temizler (`bedesten_online`).
 ///
 /// Eski sürümlerde indekslenen parçalar esas/karar numarası taşımıyor; bu
@@ -77,7 +81,7 @@ async fn insert_chunks_for_decision(
         .read()
         .map_err(|_| "Vector store kilitli.".to_string())?;
 
-    let mut indexed = 0u32;
+    let mut batch = Vec::with_capacity(chunks.len());
     for (index, (chunk, embedding)) in chunks.iter().zip(vectors.iter()).enumerate() {
         let chunk_id = format!("decision_{}_chunk_{}", decision_id, index);
         let mut metadata = ChunkMetadata {
@@ -91,12 +95,16 @@ async fn insert_chunks_for_decision(
             metadata_json: metadata_json.clone(),
         };
         apply_citation(&mut metadata, citation);
-        if let Err(error) = vector_db.insert_chunk(&chunk_id, embedding, &metadata) {
-            tracing::warn!("Chunk kaydedilemedi ({}): {}", chunk_id, error);
-            continue;
-        }
-        indexed += 1;
+        batch.push((chunk_id, embedding.clone(), metadata));
     }
+
+    let indexed = match vector_db.insert_chunks_batch(batch) {
+        Ok(count) => count as u32,
+        Err(error) => {
+            tracing::warn!("Decision {} chunkları kaydedilemedi: {}", decision_id, error);
+            0
+        }
+    };
 
     tracing::info!(
         "Decision {} indekslendi: {}/{} chunk",
@@ -120,6 +128,10 @@ pub async fn clear_online_index(state: &AppState) -> Result<u64, String> {
         .delete_by_source("bedesten_online")
         .map_err(|e| format!("Çevrimiçi indeks temizlenemedi: {}", e))?;
 
+    if let Ok(db) = state.db.read() {
+        let _ = db.delete_online_cached_decisions();
+    }
+
     if removed > 0 {
         tracing::info!("Çevrimiçi arşiv indeksinden {} parça temizlendi", removed);
     }
@@ -139,7 +151,7 @@ pub async fn index_user_upload(
 ) -> Result<i64, String> {
     let decision_id = state.db.read().map_err(|_| "Veritabanı kilitli.")?.
         insert_decision(&NewDecision {
-            case_id: 0,
+            case_id: None,
             source: DecisionSource::UserUploaded,
             esas_no: None,
             karar_no: None,
@@ -185,10 +197,45 @@ pub async fn index_bedesten_document(
     source: DecisionSource,
     citation: &DecisionCitation,
 ) -> Result<i64, String> {
+    // 1. Aynı document_id daha önce indekslendiyse tekrar indeksleme (şişmeyi önle).
+    if let Ok(vector_db) = state.vector_db.read() {
+        if let Some(existing_id) = vector_db.find_decision_id_by_document_id(document_id) {
+            tracing::debug!(
+                "Çevrimiçi karar zaten indekslenmiş (document_id={}, decision_id={}), atlanıyor",
+                document_id,
+                existing_id
+            );
+            return Ok(existing_id);
+        }
+    }
+
+    // 2. Aynı esas/karar numarasıyla çevrimiçi önbellekte kayıt varsa ve vektörü mevcutsa atla.
+    if let Ok(db) = state.db.read() {
+        if let Ok(Some(existing_id)) = db.find_online_decision(
+            &source,
+            citation.esas_no.as_deref(),
+            citation.karar_no.as_deref(),
+            citation.daire.as_deref(),
+        ) {
+            let has_vectors = state
+                .vector_db
+                .read()
+                .map(|v| v.has_decision_id(existing_id))
+                .unwrap_or(false);
+            if has_vectors {
+                tracing::debug!(
+                    "Çevrimiçi karar esas/karar ile zaten indekslenmiş (decision_id={}), atlanıyor",
+                    existing_id
+                );
+                return Ok(existing_id);
+            }
+        }
+    }
+
     let citation = citation.clone();
     let decision_id = state.db.read().map_err(|_| "Veritabanı kilitli.")?.
         insert_decision(&NewDecision {
-            case_id: 0,
+            case_id: None,
             source,
             esas_no: citation.esas_no.clone(),
             karar_no: citation.karar_no.clone(),
@@ -212,6 +259,24 @@ pub async fn index_bedesten_document(
         }),
     )
     .await?;
+
+    // 3. Çevrimiçi önbellek sınırını (MAX_ONLINE_CACHED_DECISIONS) aşan en eski kararları temizle.
+    if let Ok(vector_db) = state.vector_db.read() {
+        let evicted_ids = vector_db
+            .prune_source_to_max_decisions("bedesten_online", MAX_ONLINE_CACHED_DECISIONS);
+        if !evicted_ids.is_empty() {
+            if let Ok(db) = state.db.read() {
+                for old_id in &evicted_ids {
+                    let _ = db.delete_decision(*old_id);
+                }
+            }
+            tracing::info!(
+                "Çevrimiçi indeks kotası ({}): {} eski karar temizlendi",
+                MAX_ONLINE_CACHED_DECISIONS,
+                evicted_ids.len()
+            );
+        }
+    }
 
     Ok(decision_id)
 }

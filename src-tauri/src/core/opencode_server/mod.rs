@@ -25,6 +25,8 @@ static SPAWNED_CHILD: LazyLock<RwLock<Option<Child>>> = LazyLock::new(|| RwLock:
 static SPAWNED_BY_US: AtomicBool = AtomicBool::new(false);
 /// Çalışma zamanında bulunan sunucu adresi (port kaydırmasında güncellenir).
 static RUNTIME_URL: LazyLock<RwLock<Option<String>>> = LazyLock::new(|| RwLock::new(None));
+/// Uygulamanın başlattığı sunucunun Basic Auth parolası (`OPENCODE_SERVER_PASSWORD`).
+static RUNTIME_PASSWORD: LazyLock<RwLock<Option<String>>> = LazyLock::new(|| RwLock::new(None));
 /// Aynı anda tek başlatma denemesi (ılık/ilk istek yarışı).
 static ENSURE_LOCK: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(|| tokio::sync::Mutex::new(()));
 
@@ -64,6 +66,26 @@ fn set_runtime_url(url: &str) {
     }
 }
 
+/// Çalışma zamanındaki opencode sunucu parolası (yoksa ortam değişkeni).
+pub fn runtime_password() -> Option<String> {
+    RUNTIME_PASSWORD
+        .read()
+        .ok()
+        .and_then(|guard| guard.clone())
+        .or_else(|| {
+            std::env::var("OPENCODE_SERVER_PASSWORD")
+                .ok()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+        })
+}
+
+fn set_runtime_password(password: Option<&str>) {
+    if let Ok(mut guard) = RUNTIME_PASSWORD.write() {
+        *guard = password.map(str::to_string);
+    }
+}
+
 /// YZ isteklerinin gittiği adres (çalışma zamanı → ortam değişkeni → varsayılan).
 pub fn resolved_url() -> String {
     runtime_url()
@@ -81,24 +103,62 @@ pub fn is_managed() -> bool {
     SPAWNED_BY_US.load(Ordering::SeqCst)
 }
 
-/// Gizli alt süreç olarak opencode sunucusunu başlatır (testlerde ikili adı
-/// enjekte edilebilir).
-pub fn spawn_server_with(binary: &str, port: u16) -> Result<Child, String> {
-    let mut command = Command::new(binary);
-    command.args([
-        "serve",
-        "--port",
-        &port.to_string(),
-        "--hostname",
-        DEFAULT_HOST,
-    ]);
-
+/// Platforma uygun opencode çalıştırılabilir dosya yolunu çözer.
+pub fn resolve_opencode_binary() -> std::path::PathBuf {
     #[cfg(windows)]
     {
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            let base = std::path::PathBuf::from(appdata).join("npm").join("node_modules");
+            for rel in ["@opencode/cli/bin/opencode.exe", "opencode-ai/bin/opencode.exe"] {
+                let candidate = base.join(rel);
+                if candidate.is_file() {
+                    return candidate;
+                }
+            }
+        }
+        if let Some(path_var) = std::env::var_os("PATH") {
+            for ext in ["opencode.exe", "opencode.cmd"] {
+                for dir in std::env::split_paths(&path_var) {
+                    let candidate = dir.join(ext);
+                    if candidate.is_file() {
+                        return candidate;
+                    }
+                }
+            }
+        }
+    }
+    std::path::PathBuf::from("opencode")
+}
+
+fn spawn_server_with_env(binary: &str, port: u16, password: Option<&str>) -> Result<Child, String> {
+    let port_str = port.to_string();
+    #[cfg(windows)]
+    let mut command = {
+        let lower = binary.to_ascii_lowercase();
+        let mut cmd = if lower.ends_with(".cmd") || lower.ends_with(".bat") {
+            let mut c = Command::new("cmd");
+            c.args(["/C", binary, "serve", "--port", &port_str, "--hostname", DEFAULT_HOST]);
+            c
+        } else {
+            let mut c = Command::new(binary);
+            c.args(["serve", "--port", &port_str, "--hostname", DEFAULT_HOST]);
+            c
+        };
         use std::os::windows::process::CommandExt;
-        // Konsol penceresi açılmasın.
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd
+    };
+
+    #[cfg(not(windows))]
+    let mut command = {
+        let mut c = Command::new(binary);
+        c.args(["serve", "--port", &port_str, "--hostname", DEFAULT_HOST]);
+        c
+    };
+
+    if let Some(pw) = password.filter(|v| !v.trim().is_empty()) {
+        command.env("OPENCODE_SERVER_PASSWORD", pw);
     }
 
     command
@@ -114,8 +174,14 @@ pub fn spawn_server_with(binary: &str, port: u16) -> Result<Child, String> {
         })
 }
 
+/// Gizli alt süreç olarak opencode sunucusunu başlatır (testlerde ikili adı enjekte edilebilir).
+pub fn spawn_server_with(binary: &str, port: u16) -> Result<Child, String> {
+    spawn_server_with_env(binary, port, None)
+}
+
 pub fn spawn_server(port: u16) -> Result<Child, String> {
-    spawn_server_with("opencode", port)
+    let bin = resolve_opencode_binary();
+    spawn_server_with_env(&bin.to_string_lossy(), port, None)
 }
 
 /// Sunucu sağlıklı olana kadar bekler (sondaj enjekte edilebilir).
@@ -135,23 +201,22 @@ where
     false
 }
 
-/// Bir adresin sağlık ucunu sorgular.
-pub async fn probe_health(url: &str) -> bool {
-    let client = crate::core::opencode_client::OpencodeClient::new(url);
+/// Bir adresin sağlık ucunu opsiyonel parola ile sorgular.
+pub async fn probe_health_with(url: &str, password: Option<&str>) -> bool {
+    let client = crate::core::opencode_client::OpencodeClient::new(url)
+        .with_password(password.map(str::to_string));
     matches!(client.health().await, Ok(true))
 }
 
+/// Bir adresin sağlık ucunu sorgular.
+pub async fn probe_health(url: &str) -> bool {
+    probe_health_with(url, runtime_password().as_deref()).await
+}
+
 /// Sunucuyu gerekirse başlatır ve kullanılabilir adresi döner.
-///
-/// 1. Bilinen adreslerden biri sağlıklıysa onu kullan (kullanıcının kendi
-///    sunucusu da olabilir — başlatma yapılmaz).
-/// 2. Hiçbiri değilse portları sırayla dene: sağlıklıysa kullan, değilse
-///    uygulama yönetiminde gizli sunucu başlat ve bekle.
-/// 3. Başlatılan süreç kimliği saklanır; kapanışta öldürülür.
 pub async fn ensure_server() -> Result<String, String> {
     let _guard = ENSURE_LOCK.lock().await;
 
-    // Kilit kazanıldığında başka bir çağrı sunucuyu hazırlamış olabilir.
     if let Some(url) = runtime_url() {
         if probe_health(&url).await {
             return Ok(url);
@@ -165,10 +230,13 @@ pub async fn ensure_server() -> Result<String, String> {
         }
     }
 
+    let binary = resolve_opencode_binary();
+    let binary_str = binary.to_string_lossy().into_owned();
     let mut last_error = "opencode sunucusu başlatılamadı.".to_string();
     for port in PORTS {
         let url = endpoint_for_port(port);
-        let child = match spawn_server(port) {
+        let password = uuid::Uuid::new_v4().simple().to_string();
+        let child = match spawn_server_with_env(&binary_str, port, Some(&password)) {
             Ok(child) => child,
             Err(error) => {
                 last_error = error;
@@ -176,17 +244,23 @@ pub async fn ensure_server() -> Result<String, String> {
             }
         };
 
-        if wait_healthy_with(&url, |url| async move { probe_health(&url).await }).await {
+        let probe_pw = password.clone();
+        if wait_healthy_with(&url, move |u| {
+            let pw = probe_pw.clone();
+            async move { probe_health_with(&u, Some(&pw)).await }
+        })
+        .await
+        {
             if let Ok(mut guard) = SPAWNED_CHILD.write() {
                 *guard = Some(child);
             }
             SPAWNED_BY_US.store(true, Ordering::SeqCst);
             set_runtime_url(&url);
+            set_runtime_password(Some(&password));
             tracing::info!("opencode sunucusu uygulama tarafından başlatıldı: {}", url);
             return Ok(url);
         }
 
-        // Bu portta sunucu açılmadı: süreci temizle, sonraki porta geç.
         let mut child = child;
         let _ = child.kill();
     }

@@ -29,7 +29,7 @@ fn password_change_rekeys_data_without_data_loss() {
         .unwrap();
     let decision_id = db
         .insert_decision(&NewDecision {
-            case_id,
+            case_id: Some(case_id),
             source: DecisionSource::Yargitay,
             esas_no: Some("2026/100".to_string()),
             karar_no: Some("5000".to_string()),

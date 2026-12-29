@@ -16,8 +16,9 @@ pub async fn open_decision_in_browser(
     crate::commands::auth_guard::require_auth(&state)?;
 
     if source_type == "bedesten" {
-        if let Some(url) = external_url.as_deref().filter(|u| !u.is_empty()) {
-            return open::that(url).map_err(|e| format!("Bağlantı açılamadı: {}", e));
+        if let Some(url) = external_url.as_deref().filter(|u| !u.trim().is_empty()) {
+            let safe_url = validate_external_http_url(url)?;
+            return open::that(&safe_url).map_err(|e| format!("Bağlantı açılamadı: {}", e));
         }
     }
 
@@ -38,11 +39,11 @@ pub async fn open_decision_in_browser(
         .map_err(|e| format!("Geçici dizin oluşturulamadı: {}", e))?;
     let escaped_title = html_escape(&title);
     let escaped_body = html_escape(&body);
-    let site_link = html_escape(
-        &external_url
-            .filter(|u| !u.is_empty())
-            .unwrap_or_else(|| "https://karararama.yargitay.gov.tr/".to_string()),
-    );
+    let validated_site_link = external_url
+        .as_deref()
+        .and_then(|u| validate_external_http_url(u).ok())
+        .unwrap_or_else(|| "https://karararama.yargitay.gov.tr/".to_string());
+    let site_link = html_escape(&validated_site_link);
     let site_label = if source_type == "yargitay" {
         "Yargıtay Karar Arama"
     } else {
@@ -73,6 +74,17 @@ pub async fn open_decision_in_browser(
 
     fs::write(&path, html).map_err(|e| format!("Geçici dosya yazılamadı: {}", e))?;
     open::that(&path).map_err(|e| format!("Tarayıcıda açılamadı: {}", e))
+}
+
+pub fn validate_external_http_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    let url = reqwest::Url::parse(trimmed)
+        .map_err(|_| "Yalnızca http:// veya https:// bağlantıları açılabilir.".to_string())?;
+    if matches!(url.scheme(), "http" | "https") && url.host_str().is_some() {
+        Ok(url.to_string())
+    } else {
+        Err("Yalnızca http:// veya https:// bağlantıları açılabilir.".to_string())
+    }
 }
 
 pub fn html_escape(text: &str) -> String {

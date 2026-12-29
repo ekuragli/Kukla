@@ -31,6 +31,56 @@ impl AuditLogger {
         self.flush_pending();
     }
 
+    /// Şifre değişiminde mevcut şifreli denetim günlüğünü yeni anahtarla yeniden
+    /// şifreler ve bekleyen kayıtları yeni anahtarla yazar.
+    pub fn rekey(&self, new_key: [u8; 32]) {
+        let old_key: Option<[u8; 32]> = self.encryption_key.lock().ok().and_then(|g| {
+            g.as_ref().map(|k| {
+                let mut arr = [0u8; 32];
+                arr.copy_from_slice(k.as_ref());
+                arr
+            })
+        });
+
+        if let Some(ref path) = self.log_path {
+            let lines = Self::read_log_lines(path, old_key.as_ref());
+            if !lines.is_empty() {
+                let enc_path = Self::encrypted_log_path(path);
+                let tmp_path = enc_path.with_extension("enc.tmp");
+                let mut wrote_all = true;
+                if let Ok(mut file) = std::fs::File::create(&tmp_path) {
+                    for line in lines {
+                        match EncryptionService::encrypt_bytes(&new_key, line.as_bytes()) {
+                            Ok(encrypted) => {
+                                let encoded = B64.encode(encrypted);
+                                if writeln!(file, "{encoded}").is_err() {
+                                    wrote_all = false;
+                                    break;
+                                }
+                            }
+                            Err(e) => {
+                                error!("Audit log rekey encryption failed: {}", e);
+                                wrote_all = false;
+                                break;
+                            }
+                        }
+                    }
+                    drop(file);
+                    if wrote_all {
+                        if let Err(e) = std::fs::rename(&tmp_path, &enc_path) {
+                            error!("Audit log rekey rename failed: {}", e);
+                            let _ = std::fs::remove_file(&tmp_path);
+                        }
+                    } else {
+                        let _ = std::fs::remove_file(&tmp_path);
+                    }
+                }
+            }
+        }
+
+        self.set_encryption_key(new_key);
+    }
+
     fn flush_pending(&self) {
         let buffered = {
             let mut pending = match self.pending.lock() {
@@ -92,7 +142,6 @@ impl AuditLogger {
                         .open(&enc_path)
                     {
                         let _ = writeln!(file, "{encoded}");
-                        return;
                     }
                 }
                 Err(e) => error!("Audit log encryption failed: {}", e),
@@ -155,16 +204,30 @@ impl AuditLogger {
         );
     }
 
+    /// KVKK/PII minimizasyonu: ham sorgu metni yerine uzunluk ve sabit özet kaydedilir.
     pub fn log_search(&self, query: &str) {
-        self.log(AuditEventType::Search, Some(query));
+        let trimmed = query.trim();
+        let summary = format!(
+            "chars={},hash={}",
+            trimmed.chars().count(),
+            crate::utils::fnv1a_hex(trimmed)
+        );
+        self.log(AuditEventType::Search, Some(&summary));
     }
 
     pub fn log_export(&self, format: &str) {
         self.log(AuditEventType::Export, Some(format));
     }
 
+    /// KVKK/PII minimizasyonu: ham dosya adı yerine uzantı ve sabit özet kaydedilir.
     pub fn log_personal_archive_add(&self, filename: &str) {
-        self.log(AuditEventType::PersonalArchiveAdd, Some(filename));
+        let ext = std::path::Path::new(filename)
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .unwrap_or_else(|| "none".to_string());
+        let summary = format!("ext={},hash={}", ext, crate::utils::fnv1a_hex(filename));
+        self.log(AuditEventType::PersonalArchiveAdd, Some(&summary));
     }
 
     pub fn log_personal_archive_delete(&self, decision_id: i64) {

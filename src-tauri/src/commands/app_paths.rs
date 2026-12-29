@@ -16,7 +16,7 @@ pub fn get_app_paths(state: State<'_, AppState>) -> AppPathsInfo {
     AppPathsInfo {
         audit_log_path: state
             .data_dir
-            .join("audit.log.enc")
+            .join("audit.enc")
             .to_string_lossy()
             .to_string(),
         database_path: state

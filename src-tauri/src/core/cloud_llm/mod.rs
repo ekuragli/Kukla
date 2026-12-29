@@ -14,6 +14,9 @@ use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
+mod ssrf;
+pub use ssrf::{is_blocked_ip, validate_cloud_base_url, validate_cloud_url_egress};
+
 /// Sağlayıcı hazır ayarı.
 pub struct ProviderPreset {
     pub id: &'static str,
@@ -113,6 +116,7 @@ impl CloudClient {
     ) -> Self {
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(150))
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .unwrap_or_default();
         Self {
@@ -135,6 +139,7 @@ impl CloudClient {
         is_cancelled: &(dyn Fn() -> bool + Send + Sync),
     ) -> Result<CloudReply, String> {
         let url = format!("{}/chat/completions", self.base_url);
+        validate_cloud_url_egress(&url).await?;
         let payload = serde_json::json!({
             "model": self.model,
             "messages": messages,
@@ -165,27 +170,10 @@ impl CloudClient {
                 return Err("İstek iptal edildi.".to_string());
             }
             let chunk = chunk.map_err(|e| format!("Akış okunamadı: {}", e))?;
-            buffer.push_str(&String::from_utf8_lossy(&chunk));
-
-            // SSE olayları boş satırla ayrılır.
-            while let Some(boundary) = buffer.find("\n\n") {
-                let event: String = buffer[..boundary].to_string();
-                buffer.drain(..boundary + 2);
-                for line in event.lines() {
-                    let Some(data) = line.strip_prefix("data:") else {
-                        continue;
-                    };
-                    let data = data.trim();
-                    if data.is_empty() || data == "[DONE]" {
-                        continue;
-                    }
-                    if let Some(delta) = parse_stream_delta(data) {
-                        full_text.push_str(&delta);
-                        on_delta(&full_text);
-                    }
-                }
-            }
+            buffer.push_str(&String::from_utf8_lossy(&chunk).replace("\r\n", "\n"));
+            drain_sse_events(&mut buffer, false, &mut full_text, on_delta);
         }
+        drain_sse_events(&mut buffer, true, &mut full_text, on_delta);
 
         if full_text.trim().is_empty() {
             return Err("Sağlayıcı boş yanıt döndürdü.".to_string());
@@ -202,6 +190,7 @@ impl CloudClient {
         if models_url.is_empty() {
             return Ok(Vec::new());
         }
+        validate_cloud_url_egress(models_url).await?;
         let response = self
             .http
             .get(models_url)
@@ -225,6 +214,9 @@ impl CloudClient {
     /// Kalan günlük/ücretsiz kota (yalnızca destekleyen sağlayıcılar).
     pub async fn quota(&self, quota_url: &str) -> Result<Option<String>, String> {
         if quota_url.is_empty() {
+            return Ok(None);
+        }
+        if validate_cloud_url_egress(quota_url).await.is_err() {
             return Ok(None);
         }
         let response = self
@@ -256,6 +248,41 @@ impl CloudClient {
             ))),
             _ => Ok(None),
         }
+    }
+}
+
+/// SSE tamponundaki tamamlanmış olayları (ve `flush_all` açıksa son olayı) işler.
+pub fn drain_sse_events(
+    buffer: &mut String,
+    flush_all: bool,
+    full_text: &mut String,
+    on_delta: &mut dyn FnMut(&str),
+) {
+    let mut process_event = |event: &str| {
+        for line in event.lines() {
+            let Some(data) = line.strip_prefix("data:") else {
+                continue;
+            };
+            let data = data.trim();
+            if data.is_empty() || data == "[DONE]" {
+                continue;
+            }
+            if let Some(delta) = parse_stream_delta(data) {
+                full_text.push_str(&delta);
+                on_delta(full_text);
+            }
+        }
+    };
+
+    while let Some(boundary) = buffer.find("\n\n") {
+        let event = buffer[..boundary].to_string();
+        buffer.drain(..boundary + 2);
+        process_event(&event);
+    }
+
+    if flush_all && !buffer.trim().is_empty() {
+        let rest = std::mem::take(buffer);
+        process_event(&rest);
     }
 }
 

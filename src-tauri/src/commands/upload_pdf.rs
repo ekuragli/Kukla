@@ -21,7 +21,27 @@ pub async fn upload_and_index_pdf(
         .map_err(|e| format!("PDF metni çıkarılamadı: {}", e))?;
 
     if result.text.trim().is_empty() {
-        return Err("PDF'den metin çıkarılamadı. Dosyanın taranmış (scanned) bir PDF olmadığından emin olun.".to_string());
+        let ocr_path = path.clone();
+        let ocr_text = tokio::task::spawn_blocking(move || {
+            crate::core::ocr::ocr_pdf_file(&ocr_path, 50)
+        })
+        .await
+        .map_err(|e| format!("OCR görevi başarısız: {}", e))?;
+
+        match ocr_text {
+            Ok(extracted) if !extracted.trim().is_empty() => {
+                result.text = extracted;
+                result.warning = Some(
+                    "Taranmış PDF tespit edildi; Windows OCR ile metin çıkarıldı.".to_string(),
+                );
+            }
+            Ok(_) => {
+                return Err("PDF'den metin çıkarılamadı (OCR sonucunda da metin bulunamadı).".to_string());
+            }
+            Err(err) => {
+                return Err(format!("PDF metin içermiyor ve OCR çalıştırılamadı: {}", err));
+            }
+        }
     }
 
     if page_count > 100 && result.warning.is_none() {

@@ -1,9 +1,5 @@
-use anyhow::{Context, Result};
-use serde_json::Value;
-use std::sync::OnceLock;
-
 use crate::core::rag::petition_templates;
-use crate::models::{LlmResponse, PetitionDraftResponse, PetitionType};
+use crate::models::PetitionType;
 
 pub fn build_petition_prompt(
     petition_type: PetitionType,
@@ -145,22 +141,50 @@ pub fn parse_structured_llm_response(raw: &str) -> ParsedLlmSections {
     }
 }
 
+fn find_case_insensitive_span(haystack: &str, needle: &str) -> Option<(usize, usize)> {
+    let needle_lower: Vec<char> = needle.chars().flat_map(|c| c.to_lowercase()).collect();
+    if needle_lower.is_empty() {
+        return None;
+    }
+
+    for (start_byte, _) in haystack.char_indices() {
+        let mut matched = 0usize;
+        let mut matched_end = start_byte;
+        let mut ok = true;
+
+        'outer: for (rel_idx, ch) in haystack[start_byte..].char_indices() {
+            let char_end = start_byte + rel_idx + ch.len_utf8();
+            for lower_ch in ch.to_lowercase() {
+                if matched >= needle_lower.len() || lower_ch != needle_lower[matched] {
+                    ok = false;
+                    break 'outer;
+                }
+                matched += 1;
+                matched_end = char_end;
+            }
+            if matched == needle_lower.len() {
+                return Some((start_byte, matched_end));
+            }
+        }
+
+        if ok && matched == needle_lower.len() {
+            return Some((start_byte, matched_end));
+        }
+    }
+
+    None
+}
+
 fn extract_section(text: &str, start_marker: &str, end_marker: &str) -> Option<String> {
-    let lower = text.to_lowercase();
-    let start_lower = start_marker.to_lowercase();
-    let start = lower.find(&start_lower)?;
-    let content_start = start + start_marker.len();
+    let (_, content_start) = find_case_insensitive_span(text, start_marker)?;
+    let rest = &text[content_start..];
 
     let content = if end_marker.is_empty() {
-        text[content_start..].to_string()
+        rest
+    } else if let Some((end_offset, _)) = find_case_insensitive_span(rest, end_marker) {
+        &rest[..end_offset]
     } else {
-        let end_lower = end_marker.to_lowercase();
-        let rest = &lower[content_start..];
-        if let Some(end_offset) = rest.find(&end_lower) {
-            text[content_start..content_start + end_offset].to_string()
-        } else {
-            text[content_start..].to_string()
-        }
+        rest
     };
 
     let trimmed = content.trim().trim_start_matches([':', '-', '\n', '\r']).trim();

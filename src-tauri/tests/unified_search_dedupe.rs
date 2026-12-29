@@ -6,7 +6,7 @@ fn result(id: i64, percent: u8, online: Option<&str>) -> SearchResult {
     SearchResult {
         decision: Decision {
             id,
-            case_id: 0,
+            case_id: None,
             source: DecisionSource::Yargitay,
             esas_no: Some(format!("E/{}", id)),
             karar_no: Some(format!("K/{}", id)),

@@ -1,0 +1,11 @@
+#!/bin/sh
+# pre-commit - secret scan (fail-closed).
+set -eu
+if command -v keyik >/dev/null 2>&1; then
+  keyik scan --path .
+elif command -v gitleaks >/dev/null 2>&1; then
+  gitleaks detect --source .
+else
+  echo "FAIL: secret scanner yok (keyik/gitleaks gerekli) - fail-closed" >&2; exit 1
+fi
+echo "PRECOMMIT=PASS"

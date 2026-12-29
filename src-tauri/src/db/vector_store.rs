@@ -77,6 +77,53 @@ impl VectorDb {
         result
     }
 
+    /// Birden fazla parçayı tek seferde ekler ve diske (`vectors.bin`) yalnızca 1 kez yazar.
+    pub fn insert_chunks_batch(
+        &self,
+        items: Vec<(String, Vec<f32>, ChunkMetadata)>,
+    ) -> Result<u64> {
+        let result = match self {
+            VectorDb::Persistent { store, .. } => store.insert_chunks_batch(items),
+            VectorDb::InMemory(store) => store.insert_chunks_batch(items),
+        };
+        self.persist_if_needed(result)
+    }
+
+    pub fn find_decision_id_by_document_id(&self, document_id: &str) -> Option<i64> {
+        match self {
+            VectorDb::Persistent { store, .. } => store.find_decision_id_by_document_id(document_id),
+            VectorDb::InMemory(store) => store.find_decision_id_by_document_id(document_id),
+        }
+    }
+
+    pub fn has_decision_id(&self, decision_id: i64) -> bool {
+        match self {
+            VectorDb::Persistent { store, .. } => store.has_decision_id(decision_id),
+            VectorDb::InMemory(store) => store.has_decision_id(decision_id),
+        }
+    }
+
+    pub fn prune_source_to_max_decisions(
+        &self,
+        source_filter: &str,
+        max_decisions: usize,
+    ) -> Vec<i64> {
+        let evicted = match self {
+            VectorDb::Persistent { store, .. } => {
+                store.prune_source_to_max_decisions(source_filter, max_decisions)
+            }
+            VectorDb::InMemory(store) => {
+                store.prune_source_to_max_decisions(source_filter, max_decisions)
+            }
+        };
+        if !evicted.is_empty() {
+            if let Err(e) = self.save() {
+                tracing::warn!("Vector store save failed after prune: {}", e);
+            }
+        }
+        evicted
+    }
+
     pub fn delete_by_source(&self, source: &str) -> Result<u64> {
         let result = match self {
             VectorDb::Persistent { store, .. } => store.delete_chunks(source),

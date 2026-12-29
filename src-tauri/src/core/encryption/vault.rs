@@ -89,7 +89,30 @@ pub fn seal_data_files(data_dir: &Path, key: &[u8; 32]) -> Result<()> {
         remove_sqlite_sidecars(plain);
     }
 
+    cleanup_ephemeral_artifacts(data_dir);
     Ok(())
+}
+
+/// Geçici HTML önizleme dizinini ve artık `.enc.tmp` dosyalarını temizler.
+pub fn cleanup_ephemeral_artifacts(data_dir: &Path) {
+    let tmp_dir = data_dir.join("tmp");
+    if tmp_dir.exists() {
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    for name in ["kukla.db.enc.tmp", "vectors.bin.enc.tmp", "audit.enc.tmp"] {
+        let path = data_dir.join(name);
+        if path.exists() {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
+/// Önceki oturumdan mühürlenmemiş düz metin + şifreli çift kalıp kalmadığını kontrol eder.
+pub fn has_unsealed_plaintext(data_dir: &Path) -> bool {
+    data_file_pairs(data_dir)
+        .iter()
+        .any(|(plain, enc)| plain.exists() && enc.exists())
 }
 
 /// Şifreli dosyayı geçici ad üzerinden yazıp yerine koyar (kısmi yazma görünmez).

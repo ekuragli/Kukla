@@ -1,0 +1,142 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-27",
+  "source_note": "Varsayılan referans değerlerdir. Resmî Gazete tebliğlerine göre Ayarlar / Tarife & Oranlar sekmesinden güncelleyin.",
+  "official_holidays": [
+    { "date": "2025-01-01", "name": "Yılbaşı", "half_day": false },
+    { "date": "2025-03-29", "name": "Ramazan Bayramı Arifesi", "half_day": true },
+    { "date": "2025-03-30", "name": "Ramazan Bayramı 1. Gün", "half_day": false },
+    { "date": "2025-03-31", "name": "Ramazan Bayramı 2. Gün", "half_day": false },
+    { "date": "2025-04-01", "name": "Ramazan Bayramı 3. Gün", "half_day": false },
+    { "date": "2025-04-23", "name": "Ulusal Egemenlik ve Çocuk Bayramı", "half_day": false },
+    { "date": "2025-05-01", "name": "Emek ve Dayanışma Günü", "half_day": false },
+    { "date": "2025-05-19", "name": "Atatürk'ü Anma, Gençlik ve Spor Bayramı", "half_day": false },
+    { "date": "2025-06-05", "name": "Kurban Bayramı Arifesi", "half_day": true },
+    { "date": "2025-06-06", "name": "Kurban Bayramı 1. Gün", "half_day": false },
+    { "date": "2025-06-07", "name": "Kurban Bayramı 2. Gün", "half_day": false },
+    { "date": "2025-06-08", "name": "Kurban Bayramı 3. Gün", "half_day": false },
+    { "date": "2025-06-09", "name": "Kurban Bayramı 4. Gün", "half_day": false },
+    { "date": "2025-07-15", "name": "Demokrasi ve Millî Birlik Günü", "half_day": false },
+    { "date": "2025-08-30", "name": "Zafer Bayramı", "half_day": false },
+    { "date": "2025-10-28", "name": "Cumhuriyet Bayramı Arifesi", "half_day": true },
+    { "date": "2025-10-29", "name": "Cumhuriyet Bayramı", "half_day": false },
+    { "date": "2026-01-01", "name": "Yılbaşı", "half_day": false },
+    { "date": "2026-03-19", "name": "Ramazan Bayramı Arifesi", "half_day": true },
+    { "date": "2026-03-20", "name": "Ramazan Bayramı 1. Gün", "half_day": false },
+    { "date": "2026-03-21", "name": "Ramazan Bayramı 2. Gün", "half_day": false },
+    { "date": "2026-03-22", "name": "Ramazan Bayramı 3. Gün", "half_day": false },
+    { "date": "2026-04-23", "name": "Ulusal Egemenlik ve Çocuk Bayramı", "half_day": false },
+    { "date": "2026-05-01", "name": "Emek ve Dayanışma Günü", "half_day": false },
+    { "date": "2026-05-19", "name": "Atatürk'ü Anma, Gençlik ve Spor Bayramı", "half_day": false },
+    { "date": "2026-05-26", "name": "Kurban Bayramı Arifesi", "half_day": true },
+    { "date": "2026-05-27", "name": "Kurban Bayramı 1. Gün", "half_day": false },
+    { "date": "2026-05-28", "name": "Kurban Bayramı 2. Gün", "half_day": false },
+    { "date": "2026-05-29", "name": "Kurban Bayramı 3. Gün", "half_day": false },
+    { "date": "2026-05-30", "name": "Kurban Bayramı 4. Gün", "half_day": false },
+    { "date": "2026-07-15", "name": "Demokrasi ve Millî Birlik Günü", "half_day": false },
+    { "date": "2026-08-30", "name": "Zafer Bayramı", "half_day": false },
+    { "date": "2026-10-28", "name": "Cumhuriyet Bayramı Arifesi", "half_day": true },
+    { "date": "2026-10-29", "name": "Cumhuriyet Bayramı", "half_day": false },
+    { "date": "2027-01-01", "name": "Yılbaşı", "half_day": false },
+    { "date": "2027-03-08", "name": "Ramazan Bayramı Arifesi", "half_day": true },
+    { "date": "2027-03-09", "name": "Ramazan Bayramı 1. Gün", "half_day": false },
+    { "date": "2027-03-10", "name": "Ramazan Bayramı 2. Gün", "half_day": false },
+    { "date": "2027-03-11", "name": "Ramazan Bayramı 3. Gün", "half_day": false },
+    { "date": "2027-04-23", "name": "Ulusal Egemenlik ve Çocuk Bayramı", "half_day": false },
+    { "date": "2027-05-01", "name": "Emek ve Dayanışma Günü", "half_day": false },
+    { "date": "2027-05-15", "name": "Kurban Bayramı Arifesi", "half_day": true },
+    { "date": "2027-05-16", "name": "Kurban Bayramı 1. Gün", "half_day": false },
+    { "date": "2027-05-17", "name": "Kurban Bayramı 2. Gün", "half_day": false },
+    { "date": "2027-05-18", "name": "Kurban Bayramı 3. Gün", "half_day": false },
+    { "date": "2027-05-19", "name": "Kurban Bayramı 4. Gün / Gençlik ve Spor Bayramı", "half_day": false },
+    { "date": "2027-07-15", "name": "Demokrasi ve Millî Birlik Günü", "half_day": false },
+    { "date": "2027-08-30", "name": "Zafer Bayramı", "half_day": false },
+    { "date": "2027-10-28", "name": "Cumhuriyet Bayramı Arifesi", "half_day": true },
+    { "date": "2027-10-29", "name": "Cumhuriyet Bayramı", "half_day": false }
+  ],
+  "severance_caps": [
+    { "from": "2024-01-01", "to": "2024-06-30", "cap_tl": 35058.58, "stamp_tax_rate": 0.00759 },
+    { "from": "2024-07-01", "to": "2024-12-31", "cap_tl": 41828.42, "stamp_tax_rate": 0.00759 },
+    { "from": "2025-01-01", "to": "2025-06-30", "cap_tl": 46655.43, "stamp_tax_rate": 0.00759 },
+    { "from": "2025-07-01", "to": "2025-12-31", "cap_tl": 53919.68, "stamp_tax_rate": 0.00759 },
+    { "from": "2026-01-01", "to": "2026-06-30", "cap_tl": 60500.00, "stamp_tax_rate": 0.00759 },
+    { "from": "2026-07-01", "to": "2026-12-31", "cap_tl": 66500.00, "stamp_tax_rate": 0.00759 }
+  ],
+  "fees_and_aaut": {
+    "application_fee_tl": 615.40,
+    "relative_fee_rate": 0.06831,
+    "advance_fee_fraction": 0.25,
+    "fixed_decision_fee_tl": 615.40,
+    "aaut_min_asliye_tl": 30000.00,
+    "aaut_min_sulh_tl": 18000.00,
+    "aaut_min_icra_tl": 6000.00,
+    "aaut_brackets": [
+      { "amount_tl": 400000.0, "rate": 0.16 },
+      { "amount_tl": 400000.0, "rate": 0.15 },
+      { "amount_tl": 800000.0, "rate": 0.14 },
+      { "amount_tl": 1200000.0, "rate": 0.11 },
+      { "amount_tl": 1600000.0, "rate": 0.08 },
+      { "amount_tl": 2000000.0, "rate": 0.05 },
+      { "amount_tl": 2400000.0, "rate": 0.03 },
+      { "amount_tl": 2800000.0, "rate": 0.02 },
+      { "amount_tl": null, "rate": 0.01 }
+    ]
+  },
+  "interest_rates": {
+    "legal": [
+      { "from": "2006-01-01", "annual_rate_percent": 9.0 },
+      { "from": "2024-06-01", "annual_rate_percent": 24.0 }
+    ],
+    "commercial_advance": [
+      { "from": "2023-06-24", "annual_rate_percent": 15.75 },
+      { "from": "2023-09-01", "annual_rate_percent": 25.75 },
+      { "from": "2023-09-28", "annual_rate_percent": 30.75 },
+      { "from": "2023-11-01", "annual_rate_percent": 35.75 },
+      { "from": "2023-12-01", "annual_rate_percent": 40.75 },
+      { "from": "2023-12-23", "annual_rate_percent": 44.25 },
+      { "from": "2024-04-01", "annual_rate_percent": 51.75 },
+      { "from": "2025-01-01", "annual_rate_percent": 49.25 },
+      { "from": "2026-01-01", "annual_rate_percent": 42.00 }
+    ],
+    "max_deposit": [
+      { "from": "2023-01-01", "annual_rate_percent": 30.0 },
+      { "from": "2024-01-01", "annual_rate_percent": 50.0 },
+      { "from": "2025-01-01", "annual_rate_percent": 48.0 },
+      { "from": "2026-01-01", "annual_rate_percent": 42.0 }
+    ]
+  },
+  "enforcement": {
+    "application_fee_tl": 615.40,
+    "advance_fee_rate": 0.005,
+    "collection_fee_before_seizure_rate": 0.0455,
+    "collection_fee_after_seizure_rate": 0.0910,
+    "collection_fee_after_sale_rate": 0.1138,
+    "min_attorney_fee_tl": 6000.00,
+    "power_of_attorney_copy_fee_tl": 115.00
+  },
+  "mediation": {
+    "min_agreement_fee_tl": 9000.00,
+    "hourly_two_party_tl": 1600.00,
+    "hourly_multi_party_tl": 1800.00,
+    "brackets": [
+      { "amount_tl": 300000.0, "rate": 0.06 },
+      { "amount_tl": 480000.0, "rate": 0.05 },
+      { "amount_tl": 780000.0, "rate": 0.04 },
+      { "amount_tl": 1560000.0, "rate": 0.03 },
+      { "amount_tl": 4680000.0, "rate": 0.02 },
+      { "amount_tl": 6240000.0, "rate": 0.015 },
+      { "amount_tl": 12480000.0, "rate": 0.01 },
+      { "amount_tl": null, "rate": 0.005 }
+    ]
+  },
+  "cpi_rates": [
+    { "period": "2025-10", "rate_percent": 38.26 },
+    { "period": "2025-11", "rate_percent": 37.15 },
+    { "period": "2025-12", "rate_percent": 36.12 },
+    { "period": "2026-01", "rate_percent": 35.40 },
+    { "period": "2026-03", "rate_percent": 33.80 },
+    { "period": "2026-06", "rate_percent": 31.50 },
+    { "period": "2026-09", "rate_percent": 29.80 },
+    { "period": "2026-12", "rate_percent": 28.50 }
+  ]
+}

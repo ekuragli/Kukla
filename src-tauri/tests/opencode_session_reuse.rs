@@ -264,3 +264,110 @@ async fn unreachable_server_reports_connection_error() {
         message
     );
 }
+
+#[tokio::test]
+async fn opencode_v2_basic_auth_info_default_model_and_prompt_work() {
+    use base64::Engine as _;
+    use wiremock::matchers::header;
+
+    let server = MockServer::start().await;
+    let auth_header = format!(
+        "Basic {}",
+        base64::engine::general_purpose::STANDARD.encode("opencode:secret123")
+    );
+
+    Mock::given(method("GET"))
+        .and(path("/api/health"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/api/info"))
+        .and(header("authorization", auth_header.as_str()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "version": "2.7.0",
+            "pid": 123
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/api/model"))
+        .and(header("authorization", auth_header.as_str()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": [] })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/api/model/default"))
+        .and(header("authorization", auth_header.as_str()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": { "id": "muse-ember-1.1-free", "providerID": "opencode", "enabled": true }
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/api/session"))
+        .and(header("authorization", auth_header.as_str()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": { "id": "ses_v2" }
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/api/session/ses_v2/permission"))
+        .and(header("authorization", auth_header.as_str()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": [] })))
+        .mount(&server)
+        .await;
+
+    let prompted = Arc::new(Mutex::new(false));
+    let prompted_post = Arc::clone(&prompted);
+    Mock::given(method("POST"))
+        .and(path("/api/session/ses_v2/prompt"))
+        .and(header("authorization", auth_header.as_str()))
+        .respond_with(move |req: &wiremock::Request| {
+            let body: serde_json::Value = serde_json::from_slice(&req.body).unwrap_or(json!({}));
+            if body.get("text").and_then(|v| v.as_str()).is_some() {
+                *prompted_post.lock().unwrap() = true;
+                ResponseTemplate::new(200).set_body_json(json!({ "ok": true }))
+            } else {
+                ResponseTemplate::new(400).set_body_json(json!({ "error": "missing text" }))
+            }
+        })
+        .mount(&server)
+        .await;
+
+    let prompted_get = Arc::clone(&prompted);
+    Mock::given(method("GET"))
+        .and(path("/api/session/ses_v2/message"))
+        .and(query_param("order", "asc"))
+        .and(header("authorization", auth_header.as_str()))
+        .respond_with(move |_req: &wiremock::Request| {
+            if *prompted_get.lock().unwrap() {
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "data": [{
+                        "id": "msg_v2",
+                        "type": "assistant",
+                        "content": [{ "type": "text", "text": "V2-YANIT" }],
+                        "time": { "created": 100, "completed": 200 }
+                    }]
+                }))
+            } else {
+                ResponseTemplate::new(200).set_body_json(json!({ "data": [] }))
+            }
+        })
+        .mount(&server)
+        .await;
+
+    let client = OpencodeClient::new(server.uri()).with_password(Some("secret123".to_string()));
+    assert!(client.health().await.unwrap());
+    let models = client.list_models().await;
+    assert_eq!(models.len(), 1);
+    assert_eq!(models[0].label(), "opencode/muse-ember-1.1-free");
+    let reply = client.chat("Merhaba", None).await.unwrap();
+    assert_eq!(reply.text, "V2-YANIT");
+}

@@ -3,7 +3,7 @@
 
 use tauri::State;
 
-use crate::core::cloud_llm::{preset, CloudClient, PRESETS};
+use crate::core::cloud_llm::{preset, validate_cloud_base_url, CloudClient, PRESETS};
 use crate::models::{
     AppSettings, AiSecretsStatus, AuditEventType, CloudPresetInfo, CloudStatus,
 };
@@ -45,12 +45,15 @@ pub fn resolve_cloud_backend(state: &AppState) -> Result<Option<CloudBackend>, S
     };
 
     let base_url = if provider == "custom" {
-        settings
+        match settings
             .cloud_base_url
             .as_deref()
             .map(str::trim)
             .filter(|value| !value.is_empty())
-            .map(|value| value.trim_end_matches('/').to_string())
+        {
+            Some(value) => Some(validate_cloud_base_url(value)?),
+            None => None,
+        }
     } else {
         preset(provider).map(|p| p.base_url.to_string())
     };
@@ -183,6 +186,12 @@ pub async fn set_cloud_config(
     settings.cloud_base_url = base_url
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty());
+
+    if settings.cloud_provider.as_deref() == Some("custom") {
+        if let Some(raw_url) = settings.cloud_base_url.as_deref() {
+            settings.cloud_base_url = Some(validate_cloud_base_url(raw_url)?);
+        }
+    }
 
     // Sağlayıcı değiştiğinde opencode oturumlarını korumak için opencode modeli
     // değiştirilmez; sohbet oturumu kendi backend'ini modelde tutar.

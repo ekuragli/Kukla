@@ -32,3 +32,9 @@ src-tauri/keys/*.key
 # Yerel geliştirici oturum kayıtları / örnek çıktılar
 terminals/
 *.udf
+baslat.bat
+
+# Yerel gizli / kişisel geliştirme dosyaları
+bin/
+secrets/
+.env

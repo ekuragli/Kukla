@@ -5,7 +5,7 @@ description = "Kukla - AI-powered legal precedent search for attorneys"
 authors = ["Erhan"]
 license = "MIT"
 edition = "2021"
-rust-version = "1.80.0"
+rust-version = "1.92.0"
 
 [lib]
 name = "kukla_lib"
@@ -13,13 +13,12 @@ name = "kukla_lib"
 crate-type = ["rlib"]
 
 [build-dependencies]
-tauri-build = { version = "2.6.3", features = [] }
+tauri-build = { version = "2.8", features = [] }
 
 [dependencies]
-tauri = { version = "2.11.3", features = ["tray-icon"] }
+tauri = { version = "2.13", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
-tauri-plugin-log = "2"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 tauri-plugin-opener = "2"
@@ -38,16 +37,15 @@ chacha20poly1305 = "0.10"
 zeroize = { version = "1", features = ["zeroize_derive"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls", "blocking", "cookies", "stream"] }
 open = "5"
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 rand = "0.8"
 base64 = "0.22"
 sha2 = "0.10"
 dirs-next = "2.0"
-pdf-extract = "0.7"
+pdf-extract = "0.12"
 time = { version = "0.3", features = ["parsing"] }
 bincode = "1.3"
-docx-rs = "0.4"
-printpdf = "0.7"
+printpdf = { version = "0.14", default-features = false }
 
 # Yerel embedding: Candle + all-MiniLM-L6-v2 (384 boyut, CPU)
 candle-core = "0.11"
@@ -57,13 +55,38 @@ tokenizers = { version = "0.23", default-features = false, features = ["onig"] }
 safetensors = "0.8"
 
 # Dosya dönüştürücü: UDF (UYAP) ve DOCX arşivlerini okumak için
-zip = "2"
-quick-xml = "0.37"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+quick-xml = "0.42"
 
 # Bulut YZ sağlayıcıları: OpenAI uyumlu SSE akışı
 futures-util = "0.3"
 
+# Windows yerel OCR (WinRT): taranmış PDF ve görseller için
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Data_Pdf",
+    "Globalization",
+    "Graphics_Imaging",
+    "Media_Ocr",
+    "Storage",
+    "Storage_Streams",
+    "Win32_System_Com",
+] }
+
 # Testler: opencode HTTP API'sinin taklidi (oturum sürekliliği regresyonları)
 [dev-dependencies]
 wiremock = "0.6"
+
+# Derleme çıktısı (target/) şişmesini önlemek için bağımlılıklarda debug
+# sembollerini kapat, uygulama kodunda yalnızca satır tablolarını tut.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 1
+debug = false
+
+[profile.test]
+debug = "line-tables-only"
+
 
