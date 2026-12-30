@@ -2,6 +2,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import { formatInvokeError } from '../formatters.js';
   import CaseLedgerSection from './CaseLedgerSection.svelte';
+  import CaseDocumentsTab from './CaseDocumentsTab.svelte';
 
   let { folder, onback, onchanged } = $props();
 
@@ -123,6 +124,7 @@
     <button type="button" class="tab-btn" class:active={tab === 'decisions'} onclick={() => { tab = 'decisions'; }}>İçtihatlar & Dilekçe</button>
     <button type="button" class="tab-btn" class:active={tab === 'deadlines'} onclick={() => { tab = 'deadlines'; }}>Süreler ({deadlines.length})</button>
     <button type="button" class="tab-btn" class:active={tab === 'ledger'} onclick={() => { tab = 'ledger'; }}>Masraf & Rapor</button>
+    <button type="button" class="tab-btn" class:active={tab === 'documents'} onclick={() => { tab = 'documents'; }}>Evrak Kasası</button>
   </div>
 
   {#if error}<div class="err-box">{error}</div>{/if}
@@ -217,6 +219,8 @@
         {/each}
       </div>
     </section>
+  {:else if tab === 'documents'}
+    <CaseDocumentsTab {folder} onchanged={() => { loadDetails(); onchanged?.(); }} />
   {:else}
     <CaseLedgerSection folderId={folder.id} />
   {/if}

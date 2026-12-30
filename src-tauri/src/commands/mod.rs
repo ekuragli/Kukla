@@ -19,6 +19,8 @@ pub mod open_link;
 pub mod opencode;
 pub mod personal_archive;
 pub mod petition;
+pub mod practice;
+pub mod practice_vault;
 pub mod review;
 pub mod search_history;
 pub mod settings;

@@ -73,6 +73,23 @@
 - [x] Olay tarihine göre zaman yolculuğu (TBK/BK, HMK/HUMK, TTK/eTTK, TMK/eMK, İşK/1475 m.14, TCK/eTCK, TKHK/4077, SMK/556 KHK, %25 kira tavanı): `core/legal_intel/time_travel.rs`
 - [x] İçtihat Alarmı (`precedent_alerts` SQLite + Bedesten yeni karar farkı) ve AYM Bilgi Bankası atıf/arama entegrasyonu (`core/legal_intel/aym.rs`, `commands/legal_intel.rs`)
 
+#### Aşama 4 — Dalga 1: Evrak Masası, Süre Nöbetçisi & Sabah Brifingi, Büro `.udf` Hafızası, `Av.K. 38` & `HMK 74` (Tamamlandı 2026-12-30)
+- [x] Evrak Masası & Şifreli Dava Belge Kasası (`blobs/<sha256>.enc`, `folder_id` izole FTS5, KVKK m.6 hassasiyet sınıfı, büro `.udf` arşivi salt-okunur tarama + maskeli iskelet çıkarıcı): `core/practice/doc_vault.rs`, `db/sqlite/practice.rs`, `commands/practice_vault.rs`, `CaseDocumentsTab.svelte`
+- [x] Süre Nöbetçisi (`UETS` 5. gün kuralı, adli tatil istisnaları `HMK 103/104` & `CMK 331/4`, arife 12:00 uyarısı, zapt ara karar ayrıştırıcı) & **Sabah Brifingi** ekranı (`önerildi → onaylandı`): `core/practice/{deadline_rules,order_parser}.rs`, `MorningBriefingPanel.svelte`
+- [x] Menfaat Çatışması (`Av.K. 38`, SHA-256 VKN/TCKN + normalize unvan bulanık eşleşme) & Vekaletname Özel Yetki Kasası (`HMK 74`, birebir alıntılı 11 yetki + dilekçe kapısı): `core/practice/{conflict_check,poa_parser}.rs`, `db/sqlite/practice_parties.rs`, `tests/wave1_practice.rs`
+
+#### Aşama 5 — Dalga 2: Karşı Dilekçe, Çelişki Matrisi & Duruşma Föyü
+- [ ] Karşı Dilekçe Parçalayıcı (`HMK 114/116/141/194`) & Sahte İçtihat Avcısı (Bedesten künye doğrulama + ters hüküm tespiti)
+- [ ] Tanık/İfade Çelişki Matrisi (`HMK 152`, `CMK 212–213`) & `F9` Çevrimdışı Duruşma Föyü (düşük-PII yazdırma + 2 dk duruşma sonrası form)
+
+#### Aşama 6 — Dalga 3: Bilirkişi Denetimi, Kanun Yolu & UYAP Son Mil
+- [ ] Bilirkişi Raporu Çapraz Denetim (`HMK 281`, deterministik yeniden hesap, `HMK 266`) & Islah / `HMK 107` Bedel Artırım
+- [ ] Kanun Yolu Kalkanı (`HMK 355` otopsi, yıllık parasal sınır, `İİK 36` Tehir-i İcra, AYM 30 gün) & UYAP Sevk Paketi (`Pre-Flight Gate`, zengin `.udf`, yerel `Ek-1..N` PDF damgalama/bölme) + Arabuluculuk Son Tutanağı Denetçisi
+
+#### Aşama 7 — Dalga 4: Kurumsal Sözleşme & İcra Portföyü
+- [ ] Sözleşme Müzakere Playbook'u, Türk emredici hukuk kalkanı & gerçek Word `Track Changes` (`.docx` `<w:del>/<w:ins>/<w:comment>`) Redline
+- [ ] İcra Takip Yaşam Döngüsü (`İİK 67/68/78/89/106/356` durum makinesi) & kuruş-hassas `TBK m. 100` hareketli kapak kokpiti
+
 #### Diğer
 - İsteğe bağlı yeni imzalı sürüm / GitHub Release (`v0.2.2` veya `v0.3.0`).
 - `tauri-plugin-opener` `zbus 6.x` desteği yayınladığında `RUSTSEC-2026-0724` istisnasının kaldırılması.

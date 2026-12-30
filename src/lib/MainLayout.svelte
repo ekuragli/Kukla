@@ -8,6 +8,7 @@
   import UploadPanel from './UploadPanel.svelte';
   import SettingsPanel from './SettingsPanel.svelte';
   import CasesPanel from './cases/CasesPanel.svelte';
+  import MorningBriefingPanel from './practice/MorningBriefingPanel.svelte';
   import DeadlinesBanner from './cases/DeadlinesBanner.svelte';
   import PersonalArchive from './PersonalArchive.svelte';
   import ToolsHub from './tools/ToolsHub.svelte';
@@ -292,7 +293,9 @@
   <main class="main-content">
     <UpdateNotifier />
     <DeadlinesBanner onopen={() => { activeView = 'cases'; }} />
-    {#if activeView === 'cases'}
+    {#if activeView === 'briefing'}
+      <MorningBriefingPanel onopencases={() => { activeView = 'cases'; }} />
+    {:else if activeView === 'cases'}
       <CasesPanel />
     {:else if activeView === 'search'}
       {#if selectedResult}

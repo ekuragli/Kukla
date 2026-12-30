@@ -5,9 +5,13 @@ mod decisions;
 mod fts;
 mod legal_intel;
 mod office;
+mod practice;
+mod practice_parties;
 
 pub use fts::{CachedDocumentInput, CachedDocumentMeta, FtsSearchHit};
 pub use legal_intel::{PrecedentAlert, PrecedentAlertInput};
+pub use practice::{CaseDocRecord, CaseDocSearchHit, PendingDirective};
+pub use practice_parties::PoaRecord;
 
 pub use cases_types::{
     CaseDeadline, CaseDeadlineInput, CaseDecisionInput, CaseDecisionLink, CaseFolder,
@@ -191,6 +195,7 @@ impl MetadataDb {
         office::init_office_tables(&conn)?;
         fts::init_fts_tables(&conn)?;
         legal_intel::init_legal_intel_tables(&conn)?;
+        practice::init_practice_tables(&conn)?;
 
         Ok(())
     }

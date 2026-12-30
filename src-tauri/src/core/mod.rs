@@ -6,6 +6,7 @@ pub mod embedding;
 pub mod legal_intel;
 pub mod ocr;
 pub mod office;
+pub mod practice;
 pub mod opencode_client;
 pub mod opencode_server;
 pub mod cloud_llm;
