@@ -24,6 +24,7 @@
   - Seçici `Cargo.lock` güncellemesi ile tüm `unsound` ve `yanked` uyarıları kapatıldı.
   - `opencode v2.7` Basic Auth / API uyumu, Windows ikili çözümleme, bulut sağlayıcı yönlendirmesi ve SSE CRLF düzeltmesi tamamlandı.
   - `README.md` sadeleştirildi; teknik ve release rehberleri `docs/MIMARI.md` ve `docs/RELEASE.md` altına taşındı.
+- 2026-12-30: v0.3.0 sürümü hazırlandı (Aşama 1–7, Dalga 1–4 ve SQLCipher sayfa bazlı şifreleme).
 
 ## Sıradaki
 
@@ -91,7 +92,6 @@
 - [x] İcra Takip Yaşam Döngüsü (`İİK 67/68/78/89/106/356` durum makinesi) & kuruş-hassas `TBK m. 100` hareketli kapak kokpiti: `core/commercial/enforcement_lifecycle.rs`, `db/sqlite/commercial.rs`, `CasePortfolioTab.svelte`, `tests/wave4_commercial.rs`
 
 #### Diğer
-- İsteğe bağlı yeni imzalı sürüm / GitHub Release (`v0.2.2` veya `v0.3.0`).
 - `tauri-plugin-opener` `zbus 6.x` desteği yayınladığında `RUSTSEC-2026-0724` istisnasının kaldırılması.
 
 ## Bağlantılar
