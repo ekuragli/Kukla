@@ -6,35 +6,84 @@ use super::vector_search::SearchHit;
 pub const VECTOR_WEIGHT: f64 = 0.65;
 pub const KEYWORD_WEIGHT: f64 = 0.35;
 
-/// Sorguyu anlamlı token'lara böler (Türkçe karakterler korunur).
+/// Türkçe duyarlı küçük harfe çevirme ve şapkalı harf katlaması.
+///
+/// Rust'ın standart `.to_lowercase()` çağrısı `'İ'` harfini `'i\u{0307}'`
+/// (iki kod noktası) ve `'I'` harfini `'i'` yaptığı için tokenizasyonda
+/// `İİK` → `[]`, `İstinaf` → `["stinaf"]` hataları oluşuyordu.
+pub fn tr_lowercase(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            'İ' => out.push('i'),
+            'I' => out.push('ı'),
+            'â' | 'Â' => out.push('a'),
+            'î' | 'Î' => out.push('i'),
+            'û' | 'Û' => out.push('u'),
+            '\u{0307}' => {}
+            other => {
+                for lc in other.to_lowercase() {
+                    if lc != '\u{0307}' {
+                        out.push(lc);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Türkçe karakterleri ASCII karşılıklarına katlar (ikincil eşleştirme alanı).
+pub fn tr_ascii_fold(text: &str) -> String {
+    tr_lowercase(text)
+        .chars()
+        .map(|c| match c {
+            'ç' => 'c',
+            'ğ' => 'g',
+            'ı' => 'i',
+            'ö' => 'o',
+            'ş' => 's',
+            'ü' => 'u',
+            other => other,
+        })
+        .collect()
+}
+
+/// Sorguyu anlamlı token'lara böler (Türkçe karakterler doğru katlanır).
 pub fn tokenize(text: &str) -> Vec<String> {
-    let lower = text.to_lowercase();
+    let lower = tr_lowercase(text);
     lower
         .split(|c: char| !c.is_alphanumeric())
-        .filter(|t| t.len() >= 2)
+        .filter(|t| t.chars().count() >= 2)
         .map(|t| t.to_string())
         .collect()
 }
 
 /// Sorgu token'larının metin içindeki kapsama oranı (0.0–1.0).
+/// Önce tam Türkçe katlama, eşleşmeyen terimlerde ASCII katlama denenir.
 pub fn keyword_overlap_score(query: &str, document: &str) -> f64 {
-    let query_tokens: HashSet<String> = tokenize(query)
-        .into_iter()
-        .filter(|t| t.len() >= 3)
+    let all_q = tokenize(query);
+    let long_q: HashSet<String> = all_q
+        .iter()
+        .filter(|t| t.chars().count() >= 3)
+        .cloned()
         .collect();
+    let query_tokens: HashSet<String> = if long_q.is_empty() {
+        all_q.into_iter().collect()
+    } else {
+        long_q
+    };
 
     if query_tokens.is_empty() {
-        let short: HashSet<String> = tokenize(query).into_iter().collect();
-        if short.is_empty() {
-            return 0.0;
-        }
-        let doc_tokens: HashSet<String> = tokenize(document).into_iter().collect();
-        let matches = short.intersection(&doc_tokens).count();
-        return matches as f64 / short.len() as f64;
+        return 0.0;
     }
 
     let doc_tokens: HashSet<String> = tokenize(document).into_iter().collect();
-    let matches = query_tokens.intersection(&doc_tokens).count();
+    let doc_ascii: HashSet<String> = doc_tokens.iter().map(|t| tr_ascii_fold(t)).collect();
+    let matches = query_tokens
+        .iter()
+        .filter(|q| doc_tokens.contains(*q) || doc_ascii.contains(&tr_ascii_fold(q)))
+        .count();
     matches as f64 / query_tokens.len() as f64
 }
 

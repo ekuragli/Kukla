@@ -32,6 +32,7 @@ pub async fn search_bedesten(
             year_start,
             year_end,
             1,
+            None,
         )
         .await
         .map_err(|e| format!("Bedesten arama hatası: {}", e))?;
@@ -41,11 +42,10 @@ pub async fn search_bedesten(
     }
 
     let mut search_results = Vec::new();
-    for d in &results.decisions {
+    for (index, d) in results.decisions.iter().enumerate() {
         let source = match d.itemType.as_ref().map(|t| t.name.as_str()) {
             Some("DANISTAYKARAR") => DecisionSource::Danistay,
-            Some("YERELHUKUK") => DecisionSource::Bam,
-            Some("ISTINAFHUKUK") => DecisionSource::Bam,
+            Some("YERELHUKUK") | Some("ISTINAFHUKUK") | Some("ISTINAFCEZA") => DecisionSource::Bam,
             _ => DecisionSource::Yargitay,
         };
 
@@ -75,6 +75,7 @@ pub async fn search_bedesten(
             snippet: String::new(),
             decision,
             online_source: Some("bedesten".to_string()),
+            online_rank: Some(index as u32 + 1),
         });
     }
 

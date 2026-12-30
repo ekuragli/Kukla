@@ -15,6 +15,7 @@
     showFilters = $bindable(false),
     focusedIndex = $bindable(-1),
     searchMode = '',
+    totalOnline = 0,
     searchQuery = '',
   } = $props();
 
@@ -62,6 +63,7 @@
       score_max: null,
       esas_no: null,
       karar_no: null,
+      sort_by: 'relevance',
     });
   }
 
@@ -88,7 +90,7 @@
   {:else if results.length > 0}
     <div class="results-header">
       <span class="count">
-        {results.length} sonuç bulundu
+        {filteredResults().length} sonuç gösteriliyor{#if totalOnline > 0} · {totalOnline.toLocaleString('tr-TR')} çevrimiçi{/if}
         {#if searchModeLabel()}
           <span class="mode-badge">{searchModeLabel()}</span>
         {/if}

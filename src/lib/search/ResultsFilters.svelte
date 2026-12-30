@@ -4,14 +4,22 @@
 
 <div class="filter-panel">
   <div class="filter-row">
+    <label for="filter-sort">Sıralama</label>
+    <select id="filter-sort" value={filters?.sort_by || 'relevance'} onchange={(e) => onupdate('sort_by', e.target.value || 'relevance')}>
+      <option value="relevance">Alaka</option>
+      <option value="date_desc">En Yeni Karar</option>
+      <option value="date_asc">En Eski Karar</option>
+    </select>
+  </div>
+  <div class="filter-row">
     <label for="filter-court">Mahkeme</label>
     <select id="filter-court" value={filters?.court_type || ''} onchange={(e) => onupdate('court_type', e.target.value || null)}>
-      <option value="">Tümü</option>
+      <option value="">Tümü (Yargıtay + Danıştay + BAM + KYB)</option>
       <option value="YARGITAYKARARI">Yargıtay</option>
       <option value="DANISTAYKARAR">Danıştay</option>
       <option value="ISTINAFHUKUK">BAM Hukuk</option>
-      <option value="ISTINAFCEZA">BAM Ceza</option>
       <option value="YERELHUKUK">Yerel Hukuk</option>
+      <option value="KYB">Kanun Yararına Bozma</option>
     </select>
   </div>
   <div class="filter-row">
@@ -26,31 +34,28 @@
     <label for="filter-daire">Daire</label>
     <select id="filter-daire" value={filters?.daire || ''} onchange={(e) => onupdate('daire', e.target.value || null)}>
       <option value="">Tümü</option>
-      <option value="Hukuk Genel Kurulu">Hukuk Genel Kurulu</option>
-      <option value="Ceza Genel Kurulu">Ceza Genel Kurulu</option>
-      <option value="1. Hukuk Dairesi">1. Hukuk Dairesi</option>
-      <option value="2. Hukuk Dairesi">2. Hukuk Dairesi</option>
-      <option value="3. Hukuk Dairesi">3. Hukuk Dairesi</option>
-      <option value="4. Hukuk Dairesi">4. Hukuk Dairesi</option>
-      <option value="5. Hukuk Dairesi">5. Hukuk Dairesi</option>
-      <option value="6. Hukuk Dairesi">6. Hukuk Dairesi</option>
-      <option value="7. Hukuk Dairesi">7. Hukuk Dairesi</option>
-      <option value="8. Hukuk Dairesi">8. Hukuk Dairesi</option>
-      <option value="9. Hukuk Dairesi">9. Hukuk Dairesi</option>
-      <option value="10. Hukuk Dairesi">10. Hukuk Dairesi</option>
-      <option value="11. Hukuk Dairesi">11. Hukuk Dairesi</option>
-      <option value="12. Hukuk Dairesi">12. Hukuk Dairesi</option>
-      <option value="13. Hukuk Dairesi">13. Hukuk Dairesi</option>
-      <option value="14. Hukuk Dairesi">14. Hukuk Dairesi</option>
-      <option value="15. Hukuk Dairesi">15. Hukuk Dairesi</option>
-      <option value="16. Hukuk Dairesi">16. Hukuk Dairesi</option>
-      <option value="17. Hukuk Dairesi">17. Hukuk Dairesi</option>
-      <option value="18. Hukuk Dairesi">18. Hukuk Dairesi</option>
-      <option value="19. Hukuk Dairesi">19. Hukuk Dairesi</option>
-      <option value="20. Hukuk Dairesi">20. Hukuk Dairesi</option>
-      <option value="21. Hukuk Dairesi">21. Hukuk Dairesi</option>
-      <option value="22. Hukuk Dairesi">22. Hukuk Dairesi</option>
-      <option value="23. Hukuk Dairesi">23. Hukuk Dairesi</option>
+      <optgroup label="Yargıtay Kurulları">
+        <option value="Büyük Genel Kurulu">İBK / Büyük Genel Kurulu</option>
+        <option value="Hukuk Genel Kurulu">Hukuk Genel Kurulu</option>
+        <option value="Ceza Genel Kurulu">Ceza Genel Kurulu</option>
+      </optgroup>
+      <optgroup label="Yargıtay Hukuk Daireleri">
+        {#each Array.from({ length: 23 }, (_, i) => i + 1) as n}
+          <option value="{n}. Hukuk Dairesi">{n}. Hukuk Dairesi</option>
+        {/each}
+      </optgroup>
+      <optgroup label="Yargıtay Ceza Daireleri">
+        {#each Array.from({ length: 12 }, (_, i) => i + 1) as n}
+          <option value="{n}. Ceza Dairesi">{n}. Ceza Dairesi</option>
+        {/each}
+      </optgroup>
+      <optgroup label="Danıştay">
+        <option value="İdari Dava Daireleri Kurulu">İDDK</option>
+        <option value="Vergi Dava Daireleri Kurulu">VDDK</option>
+        {#each Array.from({ length: 15 }, (_, i) => i + 1) as n}
+          <option value="{n}. Daire">Danıştay {n}. Daire</option>
+        {/each}
+      </optgroup>
     </select>
   </div>
   <div class="filter-row">

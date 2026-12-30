@@ -73,16 +73,83 @@ impl PdfProcessor {
     }
 }
 
+/// Yüklenen PDF'den arama önerisi üretirken KVKK/PII satırlarını ve maskeli
+/// yer tutucuları temizler; yalnızca dava özeti gövdesinden kısa bir sorgu alır.
 fn build_suggested_query(text: &str) -> String {
-    const MAX_CHARS: usize = 400;
-    let normalized: String = text
+    const MAX_WORDS: usize = 40;
+    const MAX_CHARS: usize = 280;
+    const HEADER_PREFIXES: &[&str] = &[
+        "t.c.",
+        "davacı",
+        "davalı",
+        "vekil",
+        "adres",
+        "t.c. kimlik",
+        "tckn",
+        "tc:",
+        "dosya no",
+        "esas no",
+        "karar no",
+        "müşteki",
+        "sanık",
+        "şüpheli",
+    ];
+
+    let masked = crate::core::anonymizer::anonymize_text(text, &[]).masked_text;
+    let body_lines: Vec<String> = masked
+        .lines()
+        .filter(|line| {
+            let trimmed = crate::core::rag::hybrid::tr_lowercase(line.trim());
+            if trimmed.is_empty() {
+                return false;
+            }
+            if HEADER_PREFIXES.iter().any(|p| trimmed.starts_with(p)) {
+                return false;
+            }
+            if trimmed.contains("mahkemesi") && trimmed.chars().count() < 80 {
+                return false;
+            }
+            true
+        })
+        .map(|l| l.to_string())
+        .collect();
+
+    let joined = body_lines.join(" ");
+    let cleaned: String = joined
         .split_whitespace()
-        .take(80)
+        .filter(|tok| {
+            !(tok.starts_with("[TCKN-")
+                || tok.starts_with("[IBAN-")
+                || tok.starts_with("[TEL-")
+                || tok.starts_with("[EPOSTA-")
+                || tok.starts_with("[PLAKA-")
+                || tok.starts_with("[TARAF-"))
+        })
+        .take(MAX_WORDS)
         .collect::<Vec<_>>()
         .join(" ");
-    if normalized.chars().count() <= MAX_CHARS {
-        normalized
+
+    if cleaned.chars().count() <= MAX_CHARS {
+        cleaned
     } else {
-        normalized.chars().take(MAX_CHARS).collect()
+        cleaned.chars().take(MAX_CHARS).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_suggested_query;
+
+    #[test]
+    fn suggested_query_strips_petition_header_and_pii() {
+        let sample = "T.C.\nİSTANBUL 12. İŞ MAHKEMESİNE\nDAVACI: Ahmet Yılmaz\nTCKN: 10000000146\nVEKİLİ: Av. Mehmet Demir\nADRES: Kadıköy İstanbul\nFazla mesai ücreti ve kıdem tazminatının tahsili talebidir. TR33 0006 1005 1978 6457 8413 26 +90 532 123 45 67";
+        let q = build_suggested_query(sample);
+        assert!(q.contains("Fazla mesai"));
+        assert!(q.contains("kıdem tazminatının"));
+        assert!(!q.contains("Ahmet Yılmaz"));
+        assert!(!q.contains("10000000146"));
+        assert!(!q.contains("Mehmet Demir"));
+        assert!(!q.contains("TR33"));
+        assert!(!q.contains("532"));
     }
 }

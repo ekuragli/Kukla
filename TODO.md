@@ -27,9 +27,54 @@
 
 ## Sıradaki
 
+### Sorgu ve Arama Motoru Dönüşüm Planı (Carbon + Neon + Opus Sentezi)
+
+#### Aşama 0 — Canlı Bedesten API Doğrulama Bulguları (2026-12-30)
+- [x] `pageNumber` **1-tabanlı** (`pageNumber=1` → `start=0`, `pageNumber=2` → `start=10`).
+- [x] `pageSize` en az **50**'ye kadar destekleniyor (`pageSize=20` ve `50` doğrulandı).
+- [x] `kararTarihiStart/End` **ISO 8601** zorunlu (`2024-01-01T00:00:00.000Z` → 5.850 sonuç; `01.01.2024` → `ADALET_EMPTY_EXCEPTION`).
+- [x] `sortFields: ["KARAR_TARIHI"]` + `sortDirection: "desc"` çalışıyor (en yeni kararlar en üstte).
+- [x] Çift tırnak (`"aşırı ifa güçlüğü"`) çalışıyor (1.281 sonuç); `/` karakteri (`2023/1245`) reddediliyor (`ADALET_PARAMETER_VALIDATION_EXCEPTION`).
+- [x] `İİK 62` ve `iik 62` birebir aynı sonucu döndürüyor (776.851).
+- [x] `ISTINAFCEZA` 0 sonuç döndürüyor; `YARGITAYKARARI`, `DANISTAYKARAR`, `ISTINAFHUKUK`, `YERELHUKUK`, `KYB` geçerli (toplam 231.607).
+- [x] ~13 hızlı ardışık istekten sonra `HTTP 429 Too Many Requests` dönüyor (rate-limit gerçek).
+
+#### Aşama 1 — Güven, Doğruluk ve Erişim Temeli
+**Blok 1 (Çekirdek Hata Düzeltmeleri & Dürüst Skorlama — Tamamlandı 2026-12-30):**
+- [x] Türkçe büyük/küçük harf (`İ→i`, `I→ı`), şapkalı harf (`â/î/û`) ve ikincil ASCII katlaması (`core/rag/hybrid.rs`)
+- [x] PDF `build_suggested_query` için KVKK/PII temizliği ve dilekçe başlık ayıklama (`core/pdf/mod.rs`)
+- [x] Bedesten ISO 8601 tarih, `pageSize=20`, `KARAR_TARIHI` sıralama, dengeli tırnak koruma, `<style>`/entity HTML temizliği (`core/bedesten/client.rs`)
+- [x] Sahte `%` skorunun kaldırılması; `online_rank` ve `total_online` eklenmesi; `canonical_key` dedupe + yerel `snippet` taşıma
+- [x] Yerel vektör aramasında `daire`/`year` filtrelerinin ve `rerank_hits`'in bağlanması; belge başına en iyi chunk (çoklu chunk istilası önlemi)
+- [x] Sayfa 2+ yerel tekrarını kaldırma; `MIN_QUERY_CHARS` 10 → 3; `search_history` kaydını aktif etme
+- [x] "Mahkeme: Tümü" = `YARGITAYKARARI` + `DANISTAYKARAR` + `ISTINAFHUKUK` + `YERELHUKUK` + `KYB`; Ceza/İBK/Danıştay daireleri ve sıralama filtresi
+- [x] İstemci filtrelerinde (`esas_no`, `karar_no`, `score_min/max`) gereksiz Bedesten isteğini kesme
+- [x] `ComparisonDrawer`: boş metinle LLM çağrısını engelleme, eksik Bedesten metnini önce çekme
+
+**Blok 2 (Erişim, FTS5 ve Güvenli Önizleme):**
+- [ ] 3-niyetli yapısal sorgu (`Künye`, `Madde`, `Olay Anlatımı`) + düzenlenebilir sorgu chip'leri
+- [ ] Beyaz liste tabanlı PII kapısı + giden sorgu önizlemesi
+- [ ] 2–4 sorgu varyantıyla aday havuzu genişletme + kalıcı zstd karar metin önbelleği + kontrollü ilk ~10–12 kart metin çekimi
+- [ ] İki sütunlu SQLite FTS5 (`ham/katlanmış` + `F6` önek + olumsuzluk eki istisnası)
+- [ ] Yalnız hüküm bölümünden alıntılı `BOZMA`/`ONAMA`/BAM sonucu (`belirsiz` seçeneğiyle) + ayrı `İBK`/`HGK`/`AYM` katmanı
+- [ ] 40 sorguluk altın benchmark (`eval/golden_queries.json`) ve `Recall@20` / kritik kaçırma ölçümü
+
+#### Aşama 2 — Ölçülü Semantik Yükseltme & Depolama Sağlamlığı
+- [ ] 40 sorguluk benchmark'ta kazanç kanıtlayarak `intfloat/multilingual-e5-small` (token-bazlı 380–420 parçalama, `query:`/`passage:`, `model_id` başlığı)
+- [ ] Opsiyonel Türk Hukuku Pro profili (`Mursit-Base-TR-Retrieval` ModernBERT)
+- [ ] `bundled-sqlcipher` sayfa bazlı şifreleme göçü
+
+#### Aşama 3 — Fark Yaratan Hukuk Özellikleri
+- [ ] Atıf Denetçisi & yerel atıf grafı ("Türk Shepard's")
+- [ ] Ayırt Edici Olgu Matrisi (zıt sonuçlu benzer kararlarda doğrulanmış alıntılı olgu farkı)
+- [ ] Bozma Sebebi Atlası (taraf-göreli)
+- [ ] Yargı Yolu / BAM kesinlik farkındalığı ve faset istatistiği
+- [ ] Olay tarihine göre zaman yolculuğu (eski-yeni madde & yürürlük)
+- [ ] İçtihat Alarmı (dava dosyasına bağlı kayıtlı sorgular) ve AYM entegrasyonu
+
+#### Diğer
 - İsteğe bağlı yeni imzalı sürüm / GitHub Release (`v0.2.2` veya `v0.3.0`).
 - `tauri-plugin-opener` `zbus 6.x` desteği yayınladığında `RUSTSEC-2026-0724` istisnasının kaldırılması.
-- İsteğe bağlı oturum içi düz metin SQLite riskini sıfırlamak için SQLCipher değerlendirmesi.
 
 ## Bağlantılar
 

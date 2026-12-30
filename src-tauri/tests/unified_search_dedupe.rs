@@ -20,6 +20,7 @@ fn result(id: i64, percent: u8, online: Option<&str>) -> SearchResult {
         similarity_percent: percent,
         snippet: String::new(),
         online_source: online.map(|s| s.to_string()),
+        online_rank: None,
     }
 }
 
@@ -59,6 +60,29 @@ fn dedupe_falls_back_to_reference_key_when_id_missing() {
     dedupe_results(&mut results);
 
     assert_eq!(results.len(), 1);
+}
+
+#[test]
+fn dedupe_merges_online_and_local_with_different_ids_and_keeps_snippet() {
+    let mut online = result(836362000, 0, Some("bedesten"));
+    online.decision.esas_no = Some("2023/1245".to_string());
+    online.decision.karar_no = Some("2024/89".to_string());
+    online.decision.daire = Some("9. Hukuk Dairesi".to_string());
+    online.online_rank = Some(1);
+
+    let mut local = result(1, 78, None);
+    local.decision.esas_no = Some("2023/1245".to_string());
+    local.decision.karar_no = Some("2024/89".to_string());
+    local.decision.daire = Some("9. Hukuk Dairesi".to_string());
+    local.snippet = "Fazla mesai alacağına ilişkin gerekçe...".to_string();
+
+    let mut results = vec![local, online];
+    dedupe_results(&mut results);
+
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].online_source.as_deref(), Some("bedesten"));
+    assert_eq!(results[0].snippet, "Fazla mesai alacağına ilişkin gerekçe...");
+    assert_eq!(results[0].similarity_percent, 78);
 }
 
 #[test]

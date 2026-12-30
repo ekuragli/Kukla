@@ -58,6 +58,8 @@ impl BedestenClient {
         }
     }
 
+    // Bedesten API parametre imzası doğrudan arama katmanıyla eşleşir.
+    #[allow(clippy::too_many_arguments)]
     pub async fn search_documents(
         &self,
         phrase: &str,
@@ -66,9 +68,16 @@ impl BedestenClient {
         year_start: Option<i32>,
         year_end: Option<i32>,
         page: u32,
+        sort_by: Option<&str>,
     ) -> Result<BedestenSearchOutput> {
+        const PAGE_SIZE: u32 = 20;
         let max_retries = 3;
         let mut last_error = None;
+        let (sort_fields, sort_direction) = match sort_by {
+            Some("date_desc") => (vec!["KARAR_TARIHI".to_string()], "desc".to_string()),
+            Some("date_asc") => (vec!["KARAR_TARIHI".to_string()], "asc".to_string()),
+            _ => (vec![], "desc".to_string()),
+        };
 
         for attempt in 0..max_retries {
             if attempt > 0 {
@@ -77,15 +86,15 @@ impl BedestenClient {
 
             let cleaned_phrase = sanitize_bedesten_phrase(phrase);
             let data = BedestenSearchData {
-                pageSize: 10,
+                pageSize: PAGE_SIZE,
                 pageNumber: page,
                 itemTypeList: court_types.clone().unwrap_or_else(|| vec!["YARGITAYKARARI".to_string(), "DANISTAYKARAR".to_string()]),
                 phrase: cleaned_phrase,
                 birimAdi: birim_adi.map(map_chamber_code).filter(|s| s != "ALL" && !s.is_empty()),
-                kararTarihiStart: year_start.map(|y| format!("01.01.{y}")),
-                kararTarihiEnd: year_end.map(|y| format!("31.12.{y}")),
-                sortFields: vec![],
-                sortDirection: "desc".to_string(),
+                kararTarihiStart: year_start.map(|y| format!("{y}-01-01T00:00:00.000Z")),
+                kararTarihiEnd: year_end.map(|y| format!("{y}-12-31T23:59:59.999Z")),
+                sortFields: sort_fields.clone(),
+                sortDirection: sort_direction.clone(),
             };
 
             let request = BedestenSearchRequest {
@@ -125,7 +134,7 @@ impl BedestenClient {
                     decisions: data_resp.emsalKararList,
                     totalRecords: data_resp.total,
                     requestedPage: page,
-                    pageSize: 10,
+                    pageSize: PAGE_SIZE,
                     searchedCourts: vec![],
                 });
             }
@@ -259,80 +268,109 @@ fn map_chamber_code(code: &str) -> String {
     }
 }
 
+fn is_block_tag(tag_lower: &str) -> bool {
+    let name = tag_lower
+        .trim_start_matches('/')
+        .split(|c: char| c.is_whitespace() || c == '>' || c == '/')
+        .next()
+        .unwrap_or("");
+    matches!(name, "p" | "div" | "br" | "tr" | "li" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "section" | "article" | "blockquote" | "hr" | "td")
+}
+
+fn decode_html_entities(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        let after = &rest[amp..];
+        let Some(semi) = after.find(';').filter(|&p| p <= 10) else {
+            out.push('&');
+            rest = &after[1..];
+            continue;
+        };
+        let ent = &after[1..semi];
+        let decoded = match ent {
+            "nbsp" => Some(" ".to_string()),
+            "amp" => Some("&".to_string()),
+            "lt" => Some("<".to_string()),
+            "gt" => Some(">".to_string()),
+            "quot" => Some("\"".to_string()),
+            "apos" | "#39" => Some("'".to_string()),
+            "ccedil" => Some("ç".to_string()),
+            "Ccedil" => Some("Ç".to_string()),
+            "ouml" => Some("ö".to_string()),
+            "Ouml" => Some("Ö".to_string()),
+            "uuml" => Some("ü".to_string()),
+            "Uuml" => Some("Ü".to_string()),
+            e if e.starts_with('#') => e[1..].parse::<u32>().ok().and_then(char::from_u32).map(|c| c.to_string()),
+            _ => None,
+        };
+        if let Some(ch) = decoded {
+            out.push_str(&ch);
+            rest = &after[semi + 1..];
+        } else {
+            out.push('&');
+            rest = &after[1..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 fn simple_html_to_text(html: &str) -> String {
     let mut text = String::new();
     let mut in_tag = false;
-    let mut in_script = false;
-
-    let chars: Vec<char> = html.chars().collect();
-    let mut i = 0;
-
-    while i < chars.len() {
-        if chars[i] == '<' {
+    let mut skip_block = false;
+    let mut tag_buf = String::new();
+    for ch in html.chars() {
+        if ch == '<' {
             in_tag = true;
-            let rest: String = chars.iter().skip(i).take(20).collect();
-            let rest_lower = rest.to_lowercase();
-            if rest_lower.starts_with("<script") {
-                in_script = true;
-            } else if rest_lower.starts_with("</script") {
-                in_script = false;
-            }
-            i += 1;
+            tag_buf.clear();
             continue;
         }
-
-        if chars[i] == '>' && in_tag {
+        if ch == '>' && in_tag {
             in_tag = false;
-            i += 1;
-            text.push('\n');
+            let tl = tag_buf.trim().to_ascii_lowercase();
+            if tl.starts_with("script") || tl.starts_with("style") { skip_block = true; }
+            else if tl.starts_with("/script") || tl.starts_with("/style") { skip_block = false; }
+            else if !skip_block && is_block_tag(&tl) { text.push('\n'); }
             continue;
         }
-
-        if !in_tag && !in_script {
-            text.push(chars[i]);
-        }
-
-        i += 1;
+        if in_tag { tag_buf.push(ch); } else if !skip_block { text.push(ch); }
     }
-
-    text.lines()
-        .map(|l| l.trim())
+    decode_html_entities(&text)
+        .lines()
+        .map(str::trim)
         .filter(|l| !l.is_empty())
         .collect::<Vec<_>>()
         .join("\n")
 }
 
-/// Bedesten API yalnız harf/rakam ve boşluk kabul ettiğinden noktalama işaretlerini temizler.
+/// Bedesten API yalnız harf/rakam, boşluk ve dengeli çift tırnak kabul eder.
 pub fn sanitize_bedesten_phrase(raw: &str) -> String {
     const MAX_PHRASE_CHARS: usize = 500;
+    let keep_quotes = raw.chars().filter(|&c| c == '"').count().is_multiple_of(2);
     let normalized: String = raw
         .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || c.is_whitespace() {
-                c
-            } else {
-                ' '
-            }
-        })
+        .map(|c| if c.is_alphanumeric() || c.is_whitespace() || (keep_quotes && c == '"') { c } else { ' ' })
         .collect();
-    normalized
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(MAX_PHRASE_CHARS)
-        .collect()
+    normalized.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(MAX_PHRASE_CHARS).collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::sanitize_bedesten_phrase;
+    use super::{sanitize_bedesten_phrase, simple_html_to_text};
 
     #[test]
-    fn sanitizes_punctuation_for_bedesten_phrase() {
-        assert_eq!(
-            sanitize_bedesten_phrase("Kıdem tazminatı, TBK m. 138 (2023/456)!"),
-            "Kıdem tazminatı TBK m 138 2023 456"
-        );
+    fn sanitizes_punctuation_and_preserves_balanced_quotes() {
+        assert_eq!(sanitize_bedesten_phrase("Kıdem tazminatı, TBK m. 138 (2023/456)!"), "Kıdem tazminatı TBK m 138 2023 456");
+        assert_eq!(sanitize_bedesten_phrase("\"aşırı ifa güçlüğü\" kira"), "\"aşırı ifa güçlüğü\" kira");
+        assert_eq!(sanitize_bedesten_phrase("\"dengesiz tırnak"), "dengesiz tırnak");
+    }
+
+    #[test]
+    fn html_to_text_skips_style_and_decodes_entities() {
+        let html = "<style>.a{color:red}</style><p><span>Yarg&#305;tay</span> &amp; &ccedil;özüm&nbsp;karar&#305;</p>";
+        assert_eq!(simple_html_to_text(html), "Yargıtay & çözüm kararı");
     }
 }

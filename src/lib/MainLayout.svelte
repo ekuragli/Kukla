@@ -43,7 +43,9 @@
     source: null,
     score_min: null,
     score_max: null,
+    sort_by: 'relevance',
   });
+  let totalOnline = $state(0);
   let showOnboarding = $state(false);
   let showShortcuts = $state(false);
   let showFaq = $state(false);
@@ -120,7 +122,7 @@
     try {
       const courtTypes = filters.court_type
         ? [filters.court_type]
-        : ['YARGITAYKARARI'];
+        : ['YARGITAYKARARI', 'DANISTAYKARAR', 'ISTINAFHUKUK', 'YERELHUKUK', 'KYB'];
 
       const nextPage = append ? searchPage + 1 : 1;
       const response = await invoke('search_unified', {
@@ -131,9 +133,11 @@
         yearEnd: filters.year_end || null,
         sourceFilter: filters.source || null,
         page: nextPage,
+        sortBy: filters.sort_by || 'relevance',
       });
 
       searchMode = response.search_mode || '';
+      totalOnline = response.total_online || 0;
       const mapped = applyScoreFilter(mapSearchResults(response.results), filters);
       if (append) {
         results = dedupeSearchResults([...results, ...mapped]);
@@ -205,7 +209,14 @@
   }
 
   $effect(() => {
-    const snapshot = JSON.stringify(filters);
+    const snapshot = JSON.stringify({
+      daire: filters.daire,
+      year_start: filters.year_start,
+      year_end: filters.year_end,
+      court_type: filters.court_type,
+      source: filters.source,
+      sort_by: filters.sort_by,
+    });
     if (prevFilterSnapshot === null) {
       prevFilterSnapshot = snapshot;
       return;
@@ -327,6 +338,7 @@
             bind:focusedIndex={focusedResultIndex}
             onfilterchange={handleFilterChange}
             {searchMode}
+            {totalOnline}
             searchQuery={lastQuery}
           />
         </div>

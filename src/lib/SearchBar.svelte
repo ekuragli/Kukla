@@ -1,7 +1,7 @@
 <script>
   let { onsearch, isLoading, initialQuery = '' } = $props();
 
-  const MIN_QUERY_CHARS = 10;
+  const MIN_QUERY_CHARS = 3;
 
   let query = $state('');
   let queryWarning = $state('');
@@ -31,7 +31,7 @@
       <label class="sr-only" for="search-query">Arama sorgusu</label>
       <textarea
         id="search-query"
-        placeholder="Dava özetinizi veya anahtar kelimeleri yazın..."
+        placeholder="Dava özetinizi, kanun maddesini veya tam ifadeyi yazın..."
         bind:value={query}
         rows="3"
         onkeydown={(e) => {
@@ -59,7 +59,7 @@
   <p class="hint">
     Enter ile ara · Shift+Enter yeni satır · Ctrl+K odaklan
     <span class="hint-sep">·</span>
-    Örn: "Kira bedelinin uyarlanması"
+    Örn: "TBK 138", "aşırı ifa güçlüğü", "nafaka"
   </p>
 </div>
 

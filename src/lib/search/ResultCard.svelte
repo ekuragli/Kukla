@@ -37,10 +37,12 @@
     {/if}
     {#if result.similarity_percent > 0}
       <span class="score {scoreClass(result.similarity_percent)}">
-        %{result.similarity_percent} ({formatScore(result.similarity_percent)})
+        {result.online_source ? 'Önbellek · ' : 'Yerel · '}%{result.similarity_percent} ({formatScore(result.similarity_percent)})
       </span>
-    {:else if result.sourceType === 'yargitay' || result.sourceType === 'bedesten'}
-      <span class="score online-score">Çevrimiçi</span>
+    {:else if result.online_source === 'bedesten' || result.online_source === 'yargitay' || result.sourceType === 'yargitay' || result.sourceType === 'bedesten'}
+      <span class="score online-score">
+        {result.online_rank ? `Çevrimiçi #${result.online_rank}` : 'Çevrimiçi'}
+      </span>
     {/if}
   </div>
   <div class="card-refs">

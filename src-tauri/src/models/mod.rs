@@ -91,7 +91,8 @@ impl std::str::FromStr for DecisionSource {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchHistory {
     pub id: i64,
-    pub case_id: i64,
+    #[serde(default)]
+    pub case_id: Option<i64>,
     pub query_text: String,
     pub result_count: i32,
     pub created_at: DateTime<Utc>,
@@ -173,6 +174,8 @@ pub struct SearchResult {
     pub snippet: String,
     #[serde(default)]
     pub online_source: Option<String>,
+    #[serde(default)]
+    pub online_rank: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -331,4 +334,6 @@ pub struct UnifiedSearchOutput {
     pub page: u32,
     pub has_more: bool,
     pub search_mode: String,
+    #[serde(default)]
+    pub total_online: i64,
 }

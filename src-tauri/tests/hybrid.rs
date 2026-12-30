@@ -64,3 +64,25 @@ fn keyword_score_uses_metadata_fields() {
     );
     assert!(score > 0.0);
 }
+
+#[test]
+fn tokenize_handles_turkish_dotted_i_and_dotless_i() {
+    let tokens = tokenize("İİK 62 İstinaf İşe İade ISLAH");
+    for expected in ["iik", "62", "istinaf", "işe", "iade", "ıslah"] {
+        assert!(
+            tokens.contains(&expected.to_string()),
+            "missing '{}' in {:?}",
+            expected,
+            tokens
+        );
+    }
+}
+
+#[test]
+fn keyword_overlap_matches_turkish_i_and_ascii_folding() {
+    let iik = keyword_overlap_score("İİK 62", "İİK'nın 62. maddesi uyarınca itiraz");
+    assert!(iik > 0.5, "expected >0.5 got {}", iik);
+
+    let ascii = keyword_overlap_score("isci zamanasimi", "işçi alacağında zamanaşımı");
+    assert!(ascii > 0.8, "expected >0.8 got {}", ascii);
+}

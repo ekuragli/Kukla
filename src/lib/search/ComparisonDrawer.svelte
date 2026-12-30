@@ -4,21 +4,56 @@
 
   let { selected = [], query = '', onclose } = $props();
   let busy = $state(false);
+  let statusText = $state('Seçili kararlar karşılaştırılıyor...');
   let error = $state('');
   let matrix = $state(null);
+
+  async function resolveDecisionText(r) {
+    const existing = (r.snippet || r.decision.summary || '').trim();
+    if (existing.length > 0) return existing;
+    const isBedesten = r.online_source === 'bedesten' || r.sourceType === 'bedesten';
+    if (!isBedesten || !r.decision?.id) return '';
+    try {
+      const doc = await invoke('get_bedesten_document', {
+        documentId: String(r.decision.id),
+        source: r.decision.source || null,
+        esasNo: r.decision.esas_no || null,
+        kararNo: r.decision.karar_no || null,
+        daire: r.decision.daire || null,
+        kararTarihi: r.decision.karar_tarihi || null,
+      });
+      return (doc?.summary || '').trim();
+    } catch (_) {
+      return '';
+    }
+  }
 
   async function runCompare() {
     if (selected.length < 2 || busy) return;
     busy = true;
     error = '';
     try {
-      const payload = selected.slice(0, 5).map((r) => ({
-        label: r.decision.esas_no || String(r.decision.id),
-        daire: r.decision.daire || r.decision.source || '',
-        esas_no: r.decision.esas_no || '',
-        karar_no: r.decision.karar_no || '',
-        text: r.snippet || r.decision.summary || '',
-      }));
+      const picks = selected.slice(0, 5);
+      const payload = [];
+      for (let i = 0; i < picks.length; i++) {
+        const r = picks[i];
+        statusText = `Karar metinleri hazırlanıyor (${i + 1}/${picks.length})...`;
+        const text = await resolveDecisionText(r);
+        if (text.length > 0) {
+          payload.push({
+            label: r.decision.esas_no || String(r.decision.id),
+            daire: r.decision.daire || r.decision.source || '',
+            esas_no: r.decision.esas_no || '',
+            karar_no: r.decision.karar_no || '',
+            text,
+          });
+        }
+      }
+      if (payload.length < 2) {
+        error = 'Karşılaştırma için en az 2 kararın tam metni alınabilmeli. Lütfen kararları açıp tekrar deneyin.';
+        return;
+      }
+      statusText = 'Seçili kararlar karşılaştırılıyor...';
       matrix = await invoke('compare_decisions_cmd', {
         decisions: payload,
         query: query || 'emsal değerlendirmesi',
@@ -45,7 +80,7 @@
       <button type="button" class="close-btn" onclick={onclose}>Kapat</button>
     </div>
     {#if busy}
-      <p class="hint">Seçili kararlar karşılaştırılıyor...</p>
+      <p class="hint">{statusText}</p>
     {/if}
     {#if error}
       <div class="err-box">{error}</div>

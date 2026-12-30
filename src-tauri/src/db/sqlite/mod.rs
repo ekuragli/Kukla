@@ -275,9 +275,7 @@ impl MetadataDb {
             Ok(Case {
                 id: row.get(0)?,
                 query_text: row.get(1)?,
-                created_at: DateTime::parse_from_rfc3339(&created)
-                    .map(|d| d.with_timezone(&Utc))
-                    .unwrap_or_else(|_| Utc::now()),
+                created_at: parse_sqlite_datetime(&created),
                 updated_at: updated
                     .and_then(|s| DateTime::parse_from_rfc3339(&s).ok())
                     .map(|d| d.with_timezone(&Utc)),
@@ -308,9 +306,7 @@ impl MetadataDb {
                 case_id: row.get(1)?,
                 query_text: row.get(2)?,
                 result_count: row.get(3)?,
-                created_at: DateTime::parse_from_rfc3339(&created)
-                    .map(|d| d.with_timezone(&Utc))
-                    .unwrap_or_else(|_| Utc::now()),
+                created_at: parse_sqlite_datetime(&created),
             })
         })?;
 
@@ -321,7 +317,7 @@ impl MetadataDb {
         Ok(history)
     }
 
-    pub fn insert_search_history(&self, case_id: i64, query: &str, result_count: i32) -> Result<()> {
+    pub fn insert_search_history(&self, case_id: Option<i64>, query: &str, result_count: i32) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
             "INSERT INTO search_history (case_id, query_text, result_count) VALUES (?1, ?2, ?3)",
