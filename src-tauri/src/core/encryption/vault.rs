@@ -51,7 +51,7 @@ pub fn unlock_data_files(data_dir: &Path, key: &[u8; 32]) -> Result<()> {
         if !enc.exists() {
             continue;
         }
-        if should_preserve_unsealed(&plain, &enc) {
+        if should_preserve_unsealed(&plain, &enc, key) {
             tracing::warn!(
                 "Çökme kurtarma: daha yeni ve sağlıklı düz dosya korundu ({}); eski şifreli kopya yedeklendi.",
                 plain.display()
@@ -66,7 +66,7 @@ pub fn unlock_data_files(data_dir: &Path, key: &[u8; 32]) -> Result<()> {
     Ok(())
 }
 
-fn should_preserve_unsealed(plain: &Path, enc: &Path) -> bool {
+fn should_preserve_unsealed(plain: &Path, enc: &Path, key: &[u8; 32]) -> bool {
     let (Ok(plain_meta), Ok(enc_meta)) = (std::fs::metadata(plain), std::fs::metadata(enc)) else {
         return false;
     };
@@ -80,7 +80,7 @@ fn should_preserve_unsealed(plain: &Path, enc: &Path) -> bool {
         return false;
     }
     if plain.file_name().and_then(|n| n.to_str()) == Some("kukla.db") {
-        crate::db::sqlite::MetadataDb::verify_sqlite_file(plain)
+        crate::db::sqlite::MetadataDb::verify_sqlite_file_with_key(plain, key)
     } else {
         true
     }

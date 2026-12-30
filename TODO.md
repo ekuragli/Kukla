@@ -63,7 +63,7 @@
 - [x] `intfloat/multilingual-e5-small` varsayılan embedding profili (token-bazlı 380–420 cümle sınırı korumalı parçalama + künye ön eki, `query:`/`passage:` asimetrik ön ekler, `KKLV2` `model_id` başlıklı atomik `vectors.bin`)
 - [x] Opsiyonel Türk Hukuku Pro profili (`newmindai/Mursit-Base-TR-Retrieval` ModernBERT, 768 boyut, `Ayarlar > YZ Altyapısı` seçici)
 - [x] Çökme-dayanıklı atomik depolama ve `PRAGMA quick_check` kurtarma koruması (daha yeni geçerli `kukla.db` eski `.enc` ile ezilmez; `storage_resilience.rs`)
-- [ ] `bundled-sqlcipher` sayfa bazlı şifreleme göçü (Windows MSVC NASM/OpenSSL CI önkoşulu nedeniyle ayrı altyapı adımı)
+- [x] `bundled-sqlcipher` sayfa bazlı şifreleme göçü (2026-12-30): `rusqlite` → `bundled-sqlcipher-vendored-openssl`; `db/sqlite/cipher.rs` (`sqlcipher_export` + doğrulama + şifreli `.pre-sqlcipher.enc` yedek), `tests/sqlcipher_migration.rs`. Windows derleme önkoşulu: NASM + Strawberry Perl (CI adımı eklendi). Not: dış `kukla.db.enc` AES katmanı şimdilik korunuyor (çift katman); ileride kaldırılabilir.
 
 #### Aşama 3 — Fark Yaratan Hukuk Özellikleri (Tamamlandı 2026-12-30)
 - [x] Atıf Denetçisi & yerel atıf grafı ("Türk Shepard's"): `core/legal_intel/citations.rs`, `db/sqlite/legal_intel.rs`, `DecisionIntelCard.svelte`

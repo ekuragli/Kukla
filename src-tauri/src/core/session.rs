@@ -17,8 +17,13 @@ pub fn open_data_stores(data_dir: &Path, key: &[u8; 32]) -> Result<(MetadataDb, 
         .map_err(|e| format!("Verilerin kilidi açılamadı: {}", e))?;
 
     let db_path = data_dir.join("kukla.db");
-    let db =
-        MetadataDb::connect(&db_path).map_err(|e| format!("Veritabanı açılamadı: {}", e))?;
+    let state = crate::db::sqlite::cipher::ensure_encrypted(&db_path, key)
+        .map_err(|e| format!("Veritabanı şifreleme göçü başarısız: {:#}", e))?;
+    if state == crate::db::sqlite::cipher::CipherState::Migrated {
+        tracing::info!("Veritabanı SQLCipher (sayfa bazlı şifreleme) biçimine taşındı.");
+    }
+    let db = MetadataDb::connect_encrypted(&db_path, key)
+        .map_err(|e| format!("Veritabanı açılamadı: {:#}", e))?;
     match db.quick_check() {
         Ok(true) => {}
         Ok(false) => tracing::warn!("SQLite bütünlük kontrolü (quick_check) uyarı döndürdü."),

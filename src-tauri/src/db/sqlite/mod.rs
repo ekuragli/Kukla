@@ -1,5 +1,6 @@
 mod cases;
 mod cases_types;
+pub mod cipher;
 mod chat_secrets;
 mod commercial;
 mod decisions;
@@ -94,6 +95,10 @@ impl MetadataDb {
         conn.query_row("PRAGMA quick_check(1);", [], |r| r.get::<_, String>(0))
             .map(|s| s.eq_ignore_ascii_case("ok"))
             .unwrap_or(false)
+    }
+
+    pub fn verify_sqlite_file_with_key(path: &Path, key: &[u8; 32]) -> bool {
+        cipher::opens_with_key(path, key) || Self::verify_sqlite_file(path)
     }
 
     fn initialize_tables(&self) -> Result<()> {

@@ -41,7 +41,9 @@ Varsayılan dizin: `%APPDATA%\Kukla\`
 | Dosya | Açıklama |
 |---|---|
 | `auth.json` | Şifre hash + şifreleme tuzu |
-| `kukla.db.enc` | Şifreli SQLite metadata (kilitliyken; oturum içi sohbet, dava dosyaları ve şifreli API anahtarlarını içerir) |
+| `kukla.db.enc` | Kilitliyken şifreli veritabanı (oturum içi sohbet, dava dosyaları ve şifreli API anahtarlarını içerir) |
+| `kukla.db` | Oturum açıkken **SQLCipher** (sayfa bazlı AES-256) biçiminde; çökme olsa bile diskte düz metin kalmaz |
+| `kukla.db.pre-sqlcipher.enc` | Eski düz SQLite'tan SQLCipher'a tek seferlik göçten önce alınan şifreli yedek |
 | `vectors.bin.enc` | Şifreli vektör deposu (kilitliyken) |
 | `audit.enc` | Şifreli denetim kayıtları (PII minimize edilmiş) |
 
