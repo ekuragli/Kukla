@@ -334,6 +334,7 @@
             onchipschange={(chips) => runSearch(lastQuery, { customChips: chips })}
             {pendingReorderCount}
             onapplyreorder={() => { results = reorderByVerifiedScore(results); pendingReorderCount = 0; }}
+            onapplyquery={(q) => { fillSearchTextarea(q); handleSearch(q); }}
           />
         </div>
       {/if}

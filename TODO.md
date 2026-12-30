@@ -65,13 +65,13 @@
 - [x] Çökme-dayanıklı atomik depolama ve `PRAGMA quick_check` kurtarma koruması (daha yeni geçerli `kukla.db` eski `.enc` ile ezilmez; `storage_resilience.rs`)
 - [ ] `bundled-sqlcipher` sayfa bazlı şifreleme göçü (Windows MSVC NASM/OpenSSL CI önkoşulu nedeniyle ayrı altyapı adımı)
 
-#### Aşama 3 — Fark Yaratan Hukuk Özellikleri
-- [ ] Atıf Denetçisi & yerel atıf grafı ("Türk Shepard's")
-- [ ] Ayırt Edici Olgu Matrisi (zıt sonuçlu benzer kararlarda doğrulanmış alıntılı olgu farkı)
-- [ ] Bozma Sebebi Atlası (taraf-göreli)
-- [ ] Yargı Yolu / BAM kesinlik farkındalığı ve faset istatistiği
-- [ ] Olay tarihine göre zaman yolculuğu (eski-yeni madde & yürürlük)
-- [ ] İçtihat Alarmı (dava dosyasına bağlı kayıtlı sorgular) ve AYM entegrasyonu
+#### Aşama 3 — Fark Yaratan Hukuk Özellikleri (Tamamlandı 2026-12-30)
+- [x] Atıf Denetçisi & yerel atıf grafı ("Türk Shepard's"): `core/legal_intel/citations.rs`, `db/sqlite/legal_intel.rs`, `DecisionIntelCard.svelte`
+- [x] Ayırt Edici Olgu Matrisi (doğrulanmış alıntılı olgu farkı + deterministik hüküm & bozma sebebi): `commands/compare_decisions.rs`, `ComparisonDrawer.svelte`
+- [x] Bozma Sebebi Atlası (8 kategori + metin alıntısı): `core/legal_intel/reversal_atlas.rs`
+- [x] Yargı Yolu / BAM kesinlik farkındalığı (`kesin`, `HMK 362`, `temyiz_acik`) ve faset istatistiği (`SearchIntelBar.svelte`)
+- [x] Olay tarihine göre zaman yolculuğu (TBK/BK, HMK/HUMK, TTK/eTTK, TMK/eMK, İşK/1475 m.14, TCK/eTCK, TKHK/4077, SMK/556 KHK, %25 kira tavanı): `core/legal_intel/time_travel.rs`
+- [x] İçtihat Alarmı (`precedent_alerts` SQLite + Bedesten yeni karar farkı) ve AYM Bilgi Bankası atıf/arama entegrasyonu (`core/legal_intel/aym.rs`, `commands/legal_intel.rs`)
 
 #### Diğer
 - İsteğe bağlı yeni imzalı sürüm / GitHub Release (`v0.2.2` veya `v0.3.0`).

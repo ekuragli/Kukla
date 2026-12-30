@@ -92,19 +92,38 @@
       <table>
         <thead>
           <tr>
-            <th>Karar</th>
+            <th>Karar / Hüküm</th>
             <th>Yön</th>
-            <th>Temel Gerekçe</th>
-            <th>Ayrışan Yön</th>
+            <th>Temel Gerekçe &amp; Bozma Sebebi</th>
+            <th>Ayırt Edici Olgu Farkı</th>
+            <th>Doğrulanmış Alıntı</th>
           </tr>
         </thead>
         <tbody>
           {#each matrix.rows as row}
             <tr>
-              <td>{row.label}</td>
+              <td>
+                <div>{row.label}</div>
+                {#if row.outcome_label}<span class="mini-pill">{row.outcome_label}</span>{/if}
+              </td>
               <td class="stance">{row.stance}</td>
-              <td>{row.core_principle}</td>
-              <td>{row.distinction}</td>
+              <td>
+                <div>{row.core_principle}</div>
+                {#if row.reversal_reasons?.length}
+                  <div class="reason-list">{row.reversal_reasons.join(' · ')}</div>
+                {/if}
+              </td>
+              <td>{row.key_fact_difference || row.distinction}</td>
+              <td>
+                {#if row.evidence_quote}
+                  <div class="quote-txt">"{row.evidence_quote}"</div>
+                  <span class="verif-pill" class:ok={row.quote_verified}>
+                    {row.quote_verified ? 'Doğrulandı' : 'Doğrulanamadı'}
+                  </span>
+                {:else}
+                  <span class="muted">—</span>
+                {/if}
+              </td>
             </tr>
           {/each}
         </tbody>
@@ -147,5 +166,11 @@
   th, td { border: 1px solid var(--border); padding: 8px; text-align: left; vertical-align: top; }
   th { background: var(--bg-tertiary); }
   .stance { font-weight: 600; white-space: nowrap; }
+  .mini-pill { display: inline-block; margin-top: 4px; font-size: 10px; padding: 1px 6px; border-radius: 4px; background: var(--bg-tertiary); color: var(--text-secondary); }
+  .reason-list { margin-top: 4px; font-size: 11px; color: #818cf8; }
+  .quote-txt { font-size: 11px; font-style: italic; color: var(--text-secondary); }
+  .verif-pill { display: inline-block; margin-top: 4px; font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 4px; background: rgba(234, 179, 8, 0.15); color: #facc15; }
+  .verif-pill.ok { background: rgba(34, 197, 94, 0.15); color: #4ade80; }
+  .muted { color: var(--text-muted); }
   .disc { font-size: 11px; color: var(--text-muted); font-style: italic; margin: 0; }
 </style>

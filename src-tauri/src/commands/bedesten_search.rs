@@ -261,7 +261,9 @@ pub fn cache_decision_for_fts(
         statutes,
         full_text: full_text.to_string(),
     };
+    let edges = crate::core::legal_intel::citations::extract_internal_citations(doc_key, full_text);
     if let Ok(db) = state.db.read() {
         let _ = db.upsert_cached_document(&input);
+        let _ = db.upsert_decision_citations(doc_key, &edges);
     }
 }

@@ -7,6 +7,7 @@
   import AiSummarySection from './detail/AiSummarySection.svelte';
   import PetitionSection from './detail/PetitionSection.svelte';
   import StatuteBadges from './detail/StatuteBadges.svelte';
+  import DecisionIntelCard from './detail/DecisionIntelCard.svelte';
   import {
     decisionCitationHeader as buildCitation,
     exportDecisionReport,
@@ -354,7 +355,7 @@
     {/if}
 
     <StatuteBadges text={fullText} />
-
+    <DecisionIntelCard {result} {fullText} />
     <DecisionTextSection
       {result}
       {loadingDoc}

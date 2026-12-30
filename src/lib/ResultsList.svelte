@@ -3,6 +3,7 @@
   import ResultCard from './search/ResultCard.svelte';
   import ComparisonDrawer from './search/ComparisonDrawer.svelte';
   import QueryChipsBar from './search/QueryChipsBar.svelte';
+  import SearchIntelBar from './search/SearchIntelBar.svelte';
 
   let {
     results,
@@ -22,6 +23,7 @@
     onchipschange = null,
     pendingReorderCount = 0,
     onapplyreorder = null,
+    onapplyquery = null,
   } = $props();
 
   let compareIds = $state([]);
@@ -94,6 +96,7 @@
     </div>
   {:else if results.length > 0}
     <QueryChipsBar {queryPlan} {onchipschange} {isLoading} />
+    <SearchIntelBar {results} {searchQuery} {onapplyquery} />
     {#if pendingReorderCount > 0 && onapplyreorder}
       <div class="reorder-banner">
         <span>{pendingReorderCount} kararın tam metni doğrulandı.</span>

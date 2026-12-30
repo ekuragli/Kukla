@@ -23,6 +23,18 @@ pub struct DecisionComparisonRow {
     pub stance: String,
     pub core_principle: String,
     pub distinction: String,
+    #[serde(default)]
+    pub outcome_tag: String,
+    #[serde(default)]
+    pub outcome_label: String,
+    #[serde(default)]
+    pub reversal_reasons: Vec<String>,
+    #[serde(default)]
+    pub key_fact_difference: String,
+    #[serde(default)]
+    pub evidence_quote: String,
+    #[serde(default)]
+    pub quote_verified: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -101,7 +113,7 @@ pub async fn compare_decisions_cmd(
          ZORUNLU KURALLAR:\n\
          - Yanıt dili TÜRKÇE olacak.\n\
          - SADECE tek bir JSON nesnesi döndür.\n\
-         - Şema: {{\"common_principle\":\"ortak hukuki ilke\",\"rows\":[{{\"label\":\"karar etiketi\",\"stance\":\"Lehe|Aleyhe|Kısmen\",\"core_principle\":\"temel gerekçe\",\"distinction\":\"ayrışan yön\"}}]}}\n\n{}",
+         - Şema: {{\"common_principle\":\"ortak hukuki ilke\",\"rows\":[{{\"label\":\"karar etiketi\",\"stance\":\"Lehe|Aleyhe|Kısmen\",\"core_principle\":\"temel gerekçe\",\"distinction\":\"ayrışan yön\",\"key_fact_difference\":\"sonucu belirleyen ayırt edici olgu farkı\",\"evidence_quote\":\"karar metninden birebir kısa alıntı\"}}]}}\n\n{}",
         query.trim(),
         blocks.join("\n\n")
     );
@@ -119,7 +131,30 @@ pub async fn compare_decisions_cmd(
     )
     .await?;
 
-    let payload = extract_matrix_json(&reply.text);
+    let mut payload = extract_matrix_json(&reply.text);
+    for (idx, row) in payload.rows.iter_mut().enumerate() {
+        let matched = decisions
+            .iter()
+            .find(|d| d.label.trim() == row.label.trim())
+            .or_else(|| decisions.get(idx));
+        if let Some(src) = matched {
+            let source_enum = if src.daire.to_lowercase().contains("bölge adliye") {
+                crate::models::DecisionSource::Bam
+            } else {
+                crate::models::DecisionSource::Yargitay
+            };
+            let auth = crate::core::search::verdict::classify_authority(Some(&src.daire), &source_enum);
+            let verdict = crate::core::search::verdict::extract_verdict(&src.text, auth);
+            row.outcome_tag = verdict.outcome_tag;
+            row.outcome_label = verdict.outcome_label;
+            row.reversal_reasons = crate::core::legal_intel::reversal_atlas::extract_reversal_reasons(&src.text)
+                .into_iter()
+                .map(|r| r.label)
+                .collect();
+            row.quote_verified = verify_quote_in_text(&row.evidence_quote, &src.text);
+        }
+    }
+
     Ok(DecisionComparisonMatrix {
         common_principle: if payload.common_principle.trim().is_empty() {
             reply.text.trim().to_string()
@@ -127,8 +162,17 @@ pub async fn compare_decisions_cmd(
             payload.common_principle
         },
         rows: payload.rows,
-        disclaimer: "Bu karşılaştırma matrisi YZ destekli taslaktır; karar tam metinleriyle doğrulanmalıdır.".to_string(),
+        disclaimer: "Bu karşılaştırma matrisi YZ destekli taslaktır; doğrulanmamış alıntıları karar tam metninden kontrol edin.".to_string(),
     })
+}
+
+fn verify_quote_in_text(quote: &str, source_text: &str) -> bool {
+    let q_tokens = crate::core::rag::hybrid::tokenize(quote);
+    if q_tokens.len() < 3 {
+        return false;
+    }
+    let overlap = crate::core::rag::hybrid::keyword_overlap_score(quote, source_text);
+    overlap >= 0.70
 }
 
 #[derive(Debug, Default, Deserialize)]

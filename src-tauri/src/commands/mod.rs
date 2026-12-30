@@ -13,6 +13,7 @@ pub mod convert;
 pub mod decision_index;
 pub mod embedding;
 pub mod export;
+pub mod legal_intel;
 pub mod office;
 pub mod open_link;
 pub mod opencode;
