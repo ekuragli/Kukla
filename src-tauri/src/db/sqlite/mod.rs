@@ -2,7 +2,10 @@ mod cases;
 mod cases_types;
 mod chat_secrets;
 mod decisions;
+mod fts;
 mod office;
+
+pub use fts::{CachedDocumentInput, CachedDocumentMeta, FtsSearchHit};
 
 pub use cases_types::{
     CaseDeadline, CaseDeadlineInput, CaseDecisionInput, CaseDecisionLink, CaseFolder,
@@ -163,6 +166,7 @@ impl MetadataDb {
 
         cases::init_case_workspace_tables(&conn)?;
         office::init_office_tables(&conn)?;
+        fts::init_fts_tables(&conn)?;
 
         Ok(())
     }

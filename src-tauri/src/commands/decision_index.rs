@@ -130,6 +130,7 @@ pub async fn clear_online_index(state: &AppState) -> Result<u64, String> {
 
     if let Ok(db) = state.db.read() {
         let _ = db.delete_online_cached_decisions();
+        let _ = db.clear_online_cached_documents();
     }
 
     if removed > 0 {
@@ -161,6 +162,18 @@ pub async fn index_user_upload(
             ratio_decidendi: None,
             similarity_score: None,
         }).map_err(|e| format!("Karar kaydedilemedi: {}", e))?;
+
+    crate::commands::bedesten_search::cache_decision_for_fts(
+        state,
+        &format!("local:{}", decision_id),
+        &DecisionSource::UserUploaded,
+        Some(decision_id.to_string()),
+        None,
+        None,
+        None,
+        None,
+        text,
+    );
 
     let chunk_count = insert_chunks_for_decision(
         state,

@@ -9,6 +9,7 @@ pub mod opencode_client;
 pub mod opencode_server;
 pub mod cloud_llm;
 pub mod rag;
+pub mod search;
 pub mod encryption;
 pub mod pdf;
 pub mod audit;

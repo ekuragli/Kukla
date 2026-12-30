@@ -2,6 +2,7 @@
   import ResultsFilters from './search/ResultsFilters.svelte';
   import ResultCard from './search/ResultCard.svelte';
   import ComparisonDrawer from './search/ComparisonDrawer.svelte';
+  import QueryChipsBar from './search/QueryChipsBar.svelte';
 
   let {
     results,
@@ -17,6 +18,10 @@
     searchMode = '',
     totalOnline = 0,
     searchQuery = '',
+    queryPlan = null,
+    onchipschange = null,
+    pendingReorderCount = 0,
+    onapplyreorder = null,
   } = $props();
 
   let compareIds = $state([]);
@@ -88,6 +93,13 @@
       <p>Kararlar taranıyor...</p>
     </div>
   {:else if results.length > 0}
+    <QueryChipsBar {queryPlan} {onchipschange} {isLoading} />
+    {#if pendingReorderCount > 0 && onapplyreorder}
+      <div class="reorder-banner">
+        <span>{pendingReorderCount} kararın tam metni doğrulandı.</span>
+        <button type="button" class="reorder-btn" onclick={onapplyreorder}>Yeniden Sırala</button>
+      </div>
+    {/if}
     <div class="results-header">
       <span class="count">
         {filteredResults().length} sonuç gösteriliyor{#if totalOnline > 0} · {totalOnline.toLocaleString('tr-TR')} çevrimiçi{/if}
@@ -194,4 +206,7 @@
   .result-row { display: flex; align-items: stretch; gap: 8px; }
   .cmp-check { width: 16px; margin-top: 16px; align-self: flex-start; accent-color: var(--accent); cursor: pointer; }
   .cmp-card { flex: 1; min-width: 0; }
+  .reorder-banner { display: flex; align-items: center; justify-content: space-between; padding: 6px 24px; background: rgba(34, 197, 94, 0.1); border-bottom: 1px solid rgba(34, 197, 94, 0.25); font-size: 12px; color: #4ade80; }
+  .reorder-btn { background: rgba(34, 197, 94, 0.2); color: #4ade80; font-size: 11px; font-weight: 600; padding: 3px 10px; border-radius: 4px; }
+  .reorder-btn:hover { background: rgba(34, 197, 94, 0.3); }
 </style>

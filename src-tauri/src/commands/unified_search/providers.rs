@@ -1,3 +1,8 @@
+use std::collections::HashSet;
+use std::time::Duration;
+
+use crate::core::search::query_analyzer::QueryIntent;
+use crate::core::search::verdict::classify_authority;
 use crate::models::{Decision, DecisionSource, SearchResult};
 use crate::AppState;
 
@@ -44,6 +49,7 @@ pub(super) async fn fetch_bedesten_results(
             continue;
         }
 
+        let authority = classify_authority(d.birimAdi.as_deref(), &source);
         let decision = Decision {
             id: d.documentId.parse().unwrap_or(0),
             case_id: None,
@@ -58,8 +64,6 @@ pub(super) async fn fetch_bedesten_results(
             created_at: chrono::Utc::now(),
         };
 
-        // Metni henüz çekilmemiş Bedesten sonuçlarına sahte "%" atanmaz;
-        // küresel sıra numarası şeffaf biçimde `online_rank` ile taşınır.
         let global_rank = (page.saturating_sub(1)) * page_size + index as u32 + 1;
         results.push(SearchResult {
             similarity_percent: 0,
@@ -67,8 +71,88 @@ pub(super) async fn fetch_bedesten_results(
             decision,
             online_source: Some("bedesten".to_string()),
             online_rank: Some(global_rank),
+            authority_tier: Some(authority.as_str().to_string()),
+            outcome_tag: None,
+            outcome_label: None,
+            outcome_quote: None,
+            has_dissent: false,
+            match_reasons: Vec::new(),
+            hydrated: false,
         });
     }
 
     Ok((results, has_more, total_records))
+}
+
+/// Ana sorguyu çalıştırır; rate-limit bütçesi içinde kalmak şartıyla
+/// 1. sayfada en fazla 2 ek sorgu varyantıyla aday havuzunu genişletir.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn fetch_bedesten_multi_variant(
+    state: &AppState,
+    variants: &[String],
+    intent: QueryIntent,
+    court_types: Option<Vec<String>>,
+    daire: Option<&str>,
+    year_start: Option<i32>,
+    year_end: Option<i32>,
+    page: u32,
+    sort_by: Option<&str>,
+) -> Result<(Vec<SearchResult>, bool, i64), String> {
+    let primary = variants.first().map(String::as_str).unwrap_or("");
+    let (mut results, has_more, total) = fetch_bedesten_results(
+        state,
+        primary,
+        court_types.clone(),
+        daire,
+        year_start,
+        year_end,
+        page,
+        sort_by,
+    )
+    .await?;
+
+    if page != 1 || variants.len() <= 1 || state.hydration.is_in_cooldown() {
+        return Ok((results, has_more, total));
+    }
+    if intent == QueryIntent::Citation && total > 0 {
+        return Ok((results, has_more, total));
+    }
+
+    let mut seen: HashSet<i64> = results.iter().map(|r| r.decision.id).collect();
+    for extra in variants.iter().skip(1).take(2) {
+        if state.hydration.is_in_cooldown() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        match fetch_bedesten_results(
+            state,
+            extra,
+            court_types.clone(),
+            daire,
+            year_start,
+            year_end,
+            1,
+            sort_by,
+        )
+        .await
+        {
+            Ok((extra_rows, _, _)) => {
+                for mut row in extra_rows {
+                    if row.decision.id > 0 && seen.insert(row.decision.id) {
+                        row.match_reasons.push("Sorgu varyantı eşleşmesi".to_string());
+                        results.push(row);
+                    }
+                }
+            }
+            Err(e) => {
+                if e.contains("rate limit") || e.contains("429") {
+                    state.hydration.trip_cooldown();
+                    break;
+                }
+                tracing::debug!("Ek sorgu varyantı atlandı ({}): {}", extra, e);
+            }
+        }
+    }
+
+    Ok((results, has_more, total))
 }

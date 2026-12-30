@@ -1,19 +1,40 @@
+pub mod hydration;
 mod providers;
+mod ranking;
 
 use tauri::State;
 
-use crate::core::rag::hybrid::{rerank_hits, score_to_percent, tr_lowercase};
+use crate::core::rag::hybrid::{keyword_overlap_score, rerank_hits, score_to_percent};
 use crate::core::rag::vector_search::Filters;
+use crate::core::search::query_analyzer::{
+    analyze_query, rebuild_variants_from_chips, QueryIntent, QueryPlan,
+};
+use crate::core::search::verdict::classify_authority;
 use crate::models::{Decision, DecisionSource, SearchResult, UnifiedSearchOutput};
 use crate::AppState;
 
-use providers::fetch_bedesten_results;
+use hydration::{build_query_biased_snippet, spawn_background_hydration, HydrationTarget};
+use providers::fetch_bedesten_multi_variant;
+use ranking::{apply_sort, canonical_ref_key, matches_exact_citation};
+pub use ranking::{apply_source_filter, dedupe_results};
 
 const LOCAL_CANDIDATES: u32 = 40;
 const FINAL_LIMIT: usize = 30;
 const MIN_QUERY_CHARS: usize = 3;
 
-// Tauri IPC komut imzası frontend çağrısıyla eşleşir.
+#[tauri::command]
+pub fn analyze_search_query(
+    state: State<'_, AppState>,
+    query: String,
+) -> Result<QueryPlan, String> {
+    crate::commands::auth_guard::require_auth(&state)?;
+    let sanitized = crate::utils::sanitize_query(&query);
+    if sanitized.is_empty() {
+        return Err("Sorgu boş olamaz.".to_string());
+    }
+    Ok(analyze_query(&sanitized))
+}
+
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn search_unified(
@@ -26,6 +47,7 @@ pub async fn search_unified(
     source_filter: Option<String>,
     page: Option<u32>,
     sort_by: Option<String>,
+    custom_chips: Option<Vec<String>>,
 ) -> Result<UnifiedSearchOutput, String> {
     let page = page.unwrap_or(1).max(1);
     crate::commands::auth_guard::require_auth(&state)?;
@@ -38,10 +60,35 @@ pub async fn search_unified(
                 .to_string(),
         );
     }
-
     if sanitized.chars().count() < MIN_QUERY_CHARS {
         return Err("Sorgu en az 3 karakter olmalıdır. Örn: 'TBK 138', 'nafaka'".to_string());
     }
+
+    let search_id = uuid::Uuid::new_v4().to_string();
+    if page == 1 {
+        state.hydration.set_active_search(&search_id);
+    }
+
+    let mut plan = analyze_query(&sanitized);
+    if let Some(chips) = custom_chips {
+        let non_empty: Vec<String> = chips
+            .into_iter()
+            .map(|c| c.trim().to_string())
+            .filter(|c| !c.is_empty())
+            .collect();
+        if !non_empty.is_empty() {
+            plan.bedesten_variants = rebuild_variants_from_chips(&plan, &non_empty);
+            plan.chips = non_empty;
+        }
+    }
+
+    let effective_daire = daire.as_deref().or_else(|| {
+        if plan.intent == QueryIntent::Citation {
+            plan.extracted_daire.as_deref()
+        } else {
+            None
+        }
+    });
 
     let courts = court_types.unwrap_or_else(|| {
         vec![
@@ -57,30 +104,32 @@ pub async fn search_unified(
     let mut has_more = false;
     let mut total_online: i64 = 0;
 
-    // Yerel vektörel + anahtar kelime arama yalnız 1. sayfada çalışır (Sayfa 2+'da tekrarlanmaz).
-    let use_local_semantic = if page == 1 && source_filter.as_deref() != Some("online") {
-        let local = local_semantic_results(
+    let use_local = if page == 1 && source_filter.as_deref() != Some("online") {
+        let fts = local_fts_results(&state, &sanitized, effective_daire, year_start, year_end);
+        let semantic = local_semantic_results(
             &state,
             &sanitized,
             LOCAL_CANDIDATES,
-            daire.as_deref(),
+            effective_daire,
             year_start,
             year_end,
         )
         .await;
-        let found = !local.is_empty();
-        merged.extend(local);
+        let found = !fts.is_empty() || !semantic.is_empty();
+        merged.extend(fts);
+        merged.extend(semantic);
         found
     } else {
         false
     };
 
     if !courts.is_empty() && source_filter.as_deref() != Some("local") {
-        match fetch_bedesten_results(
+        match fetch_bedesten_multi_variant(
             &state,
-            &sanitized,
+            &plan.bedesten_variants,
+            plan.intent,
             Some(courts),
-            daire.as_deref(),
+            effective_daire,
             year_start,
             year_end,
             page,
@@ -102,9 +151,10 @@ pub async fn search_unified(
         }
     }
 
+    enrich_from_cache(&state, &mut merged, &sanitized, &plan);
     apply_source_filter(&mut merged, source_filter.as_deref());
     dedupe_results(&mut merged);
-    apply_sort(&mut merged, sort_by.as_deref());
+    apply_sort(&mut merged, sort_by.as_deref(), &plan);
 
     if merged.len() > FINAL_LIMIT {
         has_more = true;
@@ -115,9 +165,30 @@ pub async fn search_unified(
         if let Ok(db) = state.db.read() {
             let _ = db.insert_search_history(None, &sanitized, merged.len() as i32);
         }
+        let app_handle = state.app_handle.lock().ok().and_then(|h| h.clone());
+        if let Some(handle) = app_handle {
+            let targets: Vec<HydrationTarget> = merged
+                .iter()
+                .filter(|r| {
+                    r.online_source.as_deref() == Some("bedesten")
+                        && !r.hydrated
+                        && r.decision.id > 0
+                })
+                .take(10)
+                .map(|r| HydrationTarget {
+                    decision_id: r.decision.id,
+                    source: r.decision.source.clone(),
+                    esas_no: r.decision.esas_no.clone(),
+                    karar_no: r.decision.karar_no.clone(),
+                    daire: r.decision.daire.clone(),
+                    karar_tarihi: r.decision.karar_tarihi,
+                })
+                .collect();
+            spawn_background_hydration(handle, search_id.clone(), sanitized.clone(), targets);
+        }
     }
 
-    let search_mode = if use_local_semantic {
+    let search_mode = if use_local {
         "hybrid_semantic"
     } else {
         "online_keyword"
@@ -130,11 +201,68 @@ pub async fn search_unified(
         has_more,
         search_mode,
         total_online,
+        query_plan: Some(plan),
+        search_id,
     })
 }
 
-/// Sorguyu yerel model ile gömüp filtreli vector store üzerinde arar, `rerank_hits`
-/// uygular ve tek bir uzun kararın aday havuzunu doldurmasını engeller.
+fn local_fts_results(
+    state: &AppState,
+    query: &str,
+    daire: Option<&str>,
+    year_start: Option<i32>,
+    year_end: Option<i32>,
+) -> Vec<SearchResult> {
+    let Ok(db) = state.db.read() else {
+        return Vec::new();
+    };
+    let Ok(hits) = db.search_fts(query, daire, year_start, year_end, 25) else {
+        return Vec::new();
+    };
+    hits.into_iter()
+        .map(|h| {
+            let id = h
+                .meta
+                .external_id
+                .as_deref()
+                .and_then(|s| s.parse::<i64>().ok())
+                .unwrap_or(0);
+            let decision = Decision {
+                id,
+                case_id: None,
+                source: h.meta.source,
+                esas_no: h.meta.esas_no,
+                karar_no: h.meta.karar_no,
+                karar_tarihi: h.meta.karar_tarihi,
+                daire: h.meta.daire,
+                summary: None,
+                ratio_decidendi: None,
+                similarity_score: Some(h.score),
+                created_at: chrono::Utc::now(),
+            };
+            let online_source = h
+                .meta
+                .doc_key
+                .starts_with("bedesten:")
+                .then(|| "bedesten".to_string());
+            SearchResult {
+                similarity_percent: score_to_percent(h.score),
+                snippet: h.snippet,
+                decision,
+                online_source,
+                online_rank: None,
+                authority_tier: Some(h.meta.authority_tier),
+                outcome_tag: Some(h.meta.outcome_tag),
+                outcome_label: Some(h.meta.outcome_label),
+                outcome_quote: h.meta.outcome_quote,
+                has_dissent: h.meta.has_dissent,
+                match_reasons: vec!["Tam metin (FTS5)".to_string()],
+                hydrated: true,
+            }
+        })
+        .collect()
+}
+
 async fn local_semantic_results(
     state: &AppState,
     query: &str,
@@ -145,59 +273,38 @@ async fn local_semantic_results(
 ) -> Vec<SearchResult> {
     let embedder = match crate::commands::embedding::ensure_embedding_cached(state).await {
         Ok(embedder) => embedder,
-        Err(error) => {
-            tracing::debug!("Yerel semantic arama atlandı: {}", error);
-            return Vec::new();
-        }
+        Err(_) => return Vec::new(),
     };
-
     let query_text = query.to_string();
     let vector = match tokio::task::spawn_blocking(move || embedder.embed(&query_text)).await {
-        Ok(Ok(vector)) => vector,
-        Ok(Err(error)) => {
-            tracing::warn!("Sorgu embedding'i üretilemedi: {}", error);
-            return Vec::new();
-        }
-        Err(error) => {
-            tracing::warn!("Sorgu embedding görevi başarısız: {}", error);
-            return Vec::new();
-        }
+        Ok(Ok(v)) => v,
+        _ => return Vec::new(),
     };
-
     let filters = Filters {
         source: None,
         daire: daire.map(|d| d.to_string()),
         year: year_start,
         year_end,
     };
-
-    let hits = match state
+    let hits = state
         .vector_db
         .read()
-        .map_err(|_| "Vector store kilitli.".to_string())
-    {
-        Ok(db) => db.search(&vector, top_k, Some(&filters)).unwrap_or_default(),
-        Err(error) => {
-            tracing::warn!("{}", error);
-            return Vec::new();
-        }
-    };
-
+        .ok()
+        .and_then(|db| db.search(&vector, top_k, Some(&filters)).ok())
+        .unwrap_or_default();
     if hits.is_empty() {
         return Vec::new();
     }
-
     let reranked = rerank_hits(hits, query);
-    let db = match state.db.read() {
-        Ok(db) => db,
-        Err(_) => return Vec::new(),
+    let Ok(db) = state.db.read() else {
+        return Vec::new();
     };
-
-    let mut seen_decisions = std::collections::HashSet::new();
+    let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for hit in reranked {
-        let decision_id = crate::utils::chunk_meta::decision_id_from_chunk(&hit.metadata).unwrap_or(0);
-        if decision_id > 0 && !seen_decisions.insert(decision_id) {
+        let decision_id =
+            crate::utils::chunk_meta::decision_id_from_chunk(&hit.metadata).unwrap_or(0);
+        if decision_id > 0 && !seen.insert(decision_id) {
             continue;
         }
         if let Some(item) = hit_to_search_result(&db, hit) {
@@ -213,11 +320,10 @@ fn hit_to_search_result(
 ) -> Option<SearchResult> {
     let meta = hit.metadata;
     let decision_id = crate::utils::chunk_meta::decision_id_from_chunk(&meta).unwrap_or(0);
-
     let decision = match db.get_decision(decision_id).ok().flatten() {
-        Some(mut decision) => {
-            decision.similarity_score = Some(hit.score);
-            decision
+        Some(mut d) => {
+            d.similarity_score = Some(hit.score);
+            d
         }
         None => Decision {
             id: decision_id,
@@ -237,106 +343,64 @@ fn hit_to_search_result(
             created_at: chrono::Utc::now(),
         },
     };
-
+    let authority = classify_authority(decision.daire.as_deref(), &decision.source);
     Some(SearchResult {
         similarity_percent: score_to_percent(hit.score),
-        snippet: meta.text_chunk.clone(),
+        snippet: meta.text_chunk,
         decision,
         online_source: None,
         online_rank: None,
+        authority_tier: Some(authority.as_str().to_string()),
+        outcome_tag: None,
+        outcome_label: None,
+        outcome_quote: None,
+        has_dissent: false,
+        match_reasons: vec!["Anlamsal benzerlik".to_string()],
+        hydrated: true,
     })
 }
 
-fn online_priority(result: &SearchResult) -> u8 {
-    match result.online_source.as_deref() {
-        Some("yargitay") => 2,
-        Some("bedesten") => 1,
-        _ => 0,
-    }
-}
-
-fn apply_sort(results: &mut [SearchResult], sort_by: Option<&str>) {
-    match sort_by {
-        Some("date_desc") => results.sort_by_key(|b| std::cmp::Reverse(b.decision.karar_tarihi)),
-        Some("date_asc") => results.sort_by(|a, b| match (a.decision.karar_tarihi, b.decision.karar_tarihi) {
-            (Some(da), Some(db)) => da.cmp(&db),
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            (None, None) => std::cmp::Ordering::Equal,
-        }),
-        _ => results.sort_by(|a, b| {
-            online_priority(b)
-                .cmp(&online_priority(a))
-                .then_with(|| match (a.online_rank, b.online_rank) {
-                    (Some(ra), Some(rb)) => ra.cmp(&rb),
-                    _ => b.similarity_percent.cmp(&a.similarity_percent),
-                })
-        }),
-    }
-}
-
-/// Yalnızca çevrimiçi veya yalnızca yerel sonuçları filtreler.
-pub fn apply_source_filter(results: &mut Vec<SearchResult>, source_filter: Option<&str>) {
-    match source_filter {
-        Some("online") => results.retain(|r| r.online_source.is_some()),
-        Some("local") => results.retain(|r| r.online_source.is_none()),
-        _ => {}
-    }
-}
-
-fn canonical_ref_key(result: &SearchResult) -> Option<String> {
-    let esas = result.decision.esas_no.as_deref().unwrap_or("").trim();
-    let karar = result.decision.karar_no.as_deref().unwrap_or("").trim();
-    let daire = result.decision.daire.as_deref().unwrap_or("").trim();
-    if esas.is_empty() && karar.is_empty() {
-        return None;
-    }
-    Some(format!(
-        "{}|{}|{}",
-        tr_lowercase(daire),
-        tr_lowercase(esas),
-        tr_lowercase(karar)
-    ))
-}
-
-/// Tekrarlayan kararları hem kaynak-içi kimlikle hem kanonik künye anahtarıyla
-/// (`daire|esas|karar`) ayıklar; yerel önbellekteki `snippet` çevrimiçi karta taşınır.
-pub fn dedupe_results(results: &mut Vec<SearchResult>) {
-    results.sort_by(|a, b| {
-        online_priority(b)
-            .cmp(&online_priority(a))
-            .then_with(|| match (a.online_rank, b.online_rank) {
-                (Some(ra), Some(rb)) => ra.cmp(&rb),
-                _ => b.similarity_percent.cmp(&a.similarity_percent),
-            })
-    });
-
-    let mut seen_ids: std::collections::HashSet<(u8, i64)> = std::collections::HashSet::new();
-    let mut ref_to_idx: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    let mut kept: Vec<SearchResult> = Vec::with_capacity(results.len());
-
-    for item in results.drain(..) {
-        let prio = online_priority(&item);
-        if item.decision.id > 0 && seen_ids.contains(&(prio, item.decision.id)) {
-            continue;
+fn enrich_from_cache(
+    state: &AppState,
+    results: &mut [SearchResult],
+    query: &str,
+    plan: &QueryPlan,
+) {
+    let Ok(db) = state.db.read() else {
+        return;
+    };
+    for r in results.iter_mut() {
+        let authority = classify_authority(r.decision.daire.as_deref(), &r.decision.source);
+        if r.authority_tier.is_none() {
+            r.authority_tier = Some(authority.as_str().to_string());
         }
-        if let Some(key) = canonical_ref_key(&item) {
-            if let Some(&idx) = ref_to_idx.get(&key) {
-                if kept[idx].snippet.is_empty() && !item.snippet.is_empty() {
-                    kept[idx].snippet = item.snippet;
+        if matches_exact_citation(r, plan) && !r.match_reasons.iter().any(|x| x == "Tam künye") {
+            r.match_reasons.push("Tam künye".to_string());
+        }
+        if !r.hydrated {
+            let doc_key = (r.online_source.as_deref() == Some("bedesten") && r.decision.id > 0)
+                .then(|| format!("bedesten:{}", r.decision.id));
+            let ckey = canonical_ref_key(r);
+            if let Ok(Some(meta)) = db.get_cached_meta(doc_key.as_deref(), ckey.as_deref()) {
+                r.hydrated = true;
+                r.authority_tier = Some(meta.authority_tier);
+                r.outcome_tag = Some(meta.outcome_tag);
+                r.outcome_label = Some(meta.outcome_label);
+                r.outcome_quote = meta.outcome_quote;
+                r.has_dissent = meta.has_dissent;
+                if r.snippet.is_empty() {
+                    if let Ok(Some((_m, text))) = db.get_cached_document(&meta.doc_key) {
+                        r.snippet = build_query_biased_snippet(&text, query, 280);
+                        if r.similarity_percent == 0 {
+                            r.similarity_percent =
+                                score_to_percent(keyword_overlap_score(query, &text));
+                        }
+                    }
                 }
-                if kept[idx].similarity_percent == 0 && item.similarity_percent > 0 {
-                    kept[idx].similarity_percent = item.similarity_percent;
+                if !r.match_reasons.iter().any(|x| x == "Önbellek doğrulandı") {
+                    r.match_reasons.push("Önbellek doğrulandı".to_string());
                 }
-                continue;
             }
-            ref_to_idx.insert(key, kept.len());
         }
-        if item.decision.id > 0 {
-            seen_ids.insert((prio, item.decision.id));
-        }
-        kept.push(item);
     }
-
-    *results = kept;
 }

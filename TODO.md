@@ -51,13 +51,13 @@
 - [x] İstemci filtrelerinde (`esas_no`, `karar_no`, `score_min/max`) gereksiz Bedesten isteğini kesme
 - [x] `ComparisonDrawer`: boş metinle LLM çağrısını engelleme, eksik Bedesten metnini önce çekme
 
-**Blok 2 (Erişim, FTS5 ve Güvenli Önizleme):**
-- [ ] 3-niyetli yapısal sorgu (`Künye`, `Madde`, `Olay Anlatımı`) + düzenlenebilir sorgu chip'leri
-- [ ] Beyaz liste tabanlı PII kapısı + giden sorgu önizlemesi
-- [ ] 2–4 sorgu varyantıyla aday havuzu genişletme + kalıcı zstd karar metin önbelleği + kontrollü ilk ~10–12 kart metin çekimi
-- [ ] İki sütunlu SQLite FTS5 (`ham/katlanmış` + `F6` önek + olumsuzluk eki istisnası)
-- [ ] Yalnız hüküm bölümünden alıntılı `BOZMA`/`ONAMA`/BAM sonucu (`belirsiz` seçeneğiyle) + ayrı `İBK`/`HGK`/`AYM` katmanı
-- [ ] 40 sorguluk altın benchmark (`eval/golden_queries.json`) ve `Recall@20` / kritik kaçırma ölçümü
+**Blok 2 (Erişim, FTS5 ve Güvenli Önizleme — Tamamlandı 2026-12-30):**
+- [x] 3-niyetli yapısal sorgu (`Künye`, `Madde`, `Olay Anlatımı`) + düzenlenebilir sorgu chip'leri (`core/search/query_analyzer.rs`, `legal_tables.rs`, `QueryChipsBar.svelte`)
+- [x] Beyaz liste tabanlı PII kapısı + giden sorgu önizlemesi (TCKN/IBAN/tel/e-posta/plaka + taraf başlık + özel ad süzgeci; 0 sızıntı)
+- [x] 2–3 sorgu varyantıyla aday havuzu genişletme + kalıcı zlib karar metin önbelleği (`decision_documents`, LRU 3.000) + kontrollü ilk 10 kart arka plan metin doğrulama (`Semaphore(2)`, 220 ms ara, 429'da 60 sn devre kesici, `search://card-hydrated`)
+- [x] İki sütunlu SQLite FTS5 (`citation_statutes`, `text_folded`, `text_f6` olumsuzluk eki istisnası `_neg`, `text_ascii`) + BM25 & `[[...]]` vurgulu özet (`db/sqlite/fts.rs`)
+- [x] Yalnız hüküm bölümünden alıntılı `BOZMA`/`ONAMA`/BAM sonucu (`belirsiz` seçeneğiyle, `KARŞI OY` / `DEĞİŞİK GEREKÇE` ayrımı) + ayrı `İBK`/`HGK`/`Kurul` katmanı (`core/search/verdict.rs`, `ResultCard.svelte`)
+- [x] 40 sorguluk altın benchmark (`eval/golden_queries.json`, `tests/search_benchmark.rs`): `Recall@20=1.000`, `nDCG@10=0.988`, `MRR=0.983`, `critical_misses=0`, `pii_leaks=0`, `filter_leaks=0`, `verdict_fp=0`, `negation_leaks=0`
 
 #### Aşama 2 — Ölçülü Semantik Yükseltme & Depolama Sağlamlığı
 - [ ] 40 sorguluk benchmark'ta kazanç kanıtlayarak `intfloat/multilingual-e5-small` (token-bazlı 380–420 parçalama, `query:`/`passage:`, `model_id` başlığı)

@@ -21,6 +21,13 @@ fn result(id: i64, percent: u8, online: Option<&str>) -> SearchResult {
         snippet: String::new(),
         online_source: online.map(|s| s.to_string()),
         online_rank: None,
+        authority_tier: None,
+        outcome_tag: None,
+        outcome_label: None,
+        outcome_quote: None,
+        has_dissent: false,
+        match_reasons: Vec::new(),
+        hydrated: false,
     }
 }
 

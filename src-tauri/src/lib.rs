@@ -29,6 +29,7 @@ pub struct AppState {
     pub audit: std::sync::Arc<AuditLogger>,
     pub bedesten_client: std::sync::Arc<BedestenClient>,
     pub yargitay_client: std::sync::Arc<YargitayClient>,
+    pub hydration: std::sync::Arc<commands::unified_search::hydration::HydrationManager>,
     pub app_handle: std::sync::Mutex<Option<tauri::AppHandle>>,
     pub password_hash: std::sync::Mutex<Option<Zeroizing<String>>>,
     pub is_authenticated: std::sync::Mutex<bool>,
@@ -131,6 +132,7 @@ pub fn run() {
         audit: std::sync::Arc::new(audit),
         bedesten_client: std::sync::Arc::new(BedestenClient::new()),
         yargitay_client: std::sync::Arc::new(YargitayClient::new()),
+        hydration: std::sync::Arc::new(commands::unified_search::hydration::HydrationManager::new()),
         app_handle: std::sync::Mutex::new(None),
         password_hash: std::sync::Mutex::new(None),
         is_authenticated: std::sync::Mutex::new(false),
@@ -192,6 +194,7 @@ pub fn run() {
         .manage(state)
         .invoke_handler(tauri::generate_handler![
             commands::unified_search::search_unified,
+            commands::unified_search::analyze_search_query,
             commands::summarize::summarize_decision,
             commands::app_paths::get_app_paths,
             commands::petition::get_petition_templates,

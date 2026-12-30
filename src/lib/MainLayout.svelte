@@ -1,5 +1,6 @@
 <script>
   import { invoke } from '@tauri-apps/api/core';
+  import { listen } from '@tauri-apps/api/event';
   import { formatInvokeError } from './formatters.js';
   import SearchBar from './SearchBar.svelte';
   import ResultsList from './ResultsList.svelte';
@@ -18,10 +19,12 @@
   import AppSidebar from './layout/AppSidebar.svelte';
   import { createKeydownHandler, detectModKey, focusSearchInput } from './layout/shortcuts.js';
   import {
+    applyHydratedEvent,
     applyScoreFilter,
     dedupeSearchResults,
     fillSearchTextarea,
     mapSearchResults,
+    reorderByVerifiedScore,
   } from './layout/searchHelpers.js';
 
   let { onlock } = $props();
@@ -46,6 +49,9 @@
     sort_by: 'relevance',
   });
   let totalOnline = $state(0);
+  let queryPlan = $state(null);
+  let activeSearchId = $state('');
+  let pendingReorderCount = $state(0);
   let showOnboarding = $state(false);
   let showShortcuts = $state(false);
   let showFaq = $state(false);
@@ -106,62 +112,39 @@
       .catch(() => {});
   });
 
-  async function runSearch(query, { append = false } = {}) {
-    if (append) {
-      loadingMore = true;
-    } else {
-      isLoading = true;
-      error = '';
-      selectedResult = null;
-      focusedResultIndex = -1;
-      searchPage = 1;
-      hasMoreResults = false;
+  async function runSearch(query, { append = false, customChips = null } = {}) {
+    if (append) { loadingMore = true; } else {
+      isLoading = true; error = ''; selectedResult = null; focusedResultIndex = -1;
+      searchPage = 1; hasMoreResults = false; pendingReorderCount = 0;
     }
     lastQuery = query;
-
     try {
       const courtTypes = filters.court_type
         ? [filters.court_type]
         : ['YARGITAYKARARI', 'DANISTAYKARAR', 'ISTINAFHUKUK', 'YERELHUKUK', 'KYB'];
-
-      const nextPage = append ? searchPage + 1 : 1;
       const response = await invoke('search_unified', {
-        query,
-        courtTypes,
+        query, courtTypes,
         daire: filters.daire || null,
         yearStart: filters.year_start || null,
         yearEnd: filters.year_end || null,
         sourceFilter: filters.source || null,
-        page: nextPage,
+        page: append ? searchPage + 1 : 1,
         sortBy: filters.sort_by || 'relevance',
+        customChips,
       });
-
       searchMode = response.search_mode || '';
       totalOnline = response.total_online || 0;
+      if (!append) { queryPlan = response.query_plan || null; activeSearchId = response.search_id || ''; }
       const mapped = applyScoreFilter(mapSearchResults(response.results), filters);
-      if (append) {
-        results = dedupeSearchResults([...results, ...mapped]);
-        searchPage = response.page;
-      } else {
-        results = mapped;
-        searchPage = response.page;
-      }
+      results = append ? dedupeSearchResults([...results, ...mapped]) : mapped;
+      searchPage = response.page;
       hasMoreResults = response.has_more;
     } catch (e) {
       const msg = formatInvokeError(e);
-      if (msg.includes('Oturum kilitli') || msg.includes('zaman aşımı')) {
-        onlock();
-        return;
-      }
-      if (!append) {
-        error = msg || 'Arama yapılamadı. İnternet bağlantınızı kontrol edin veya tekrar deneyin.';
-      }
+      if (msg.includes('Oturum kilitli') || msg.includes('zaman aşımı')) { onlock(); return; }
+      if (!append) error = msg || 'Arama yapılamadı. İnternet bağlantınızı kontrol edin veya tekrar deneyin.';
     } finally {
-      if (append) {
-        loadingMore = false;
-      } else {
-        isLoading = false;
-      }
+      if (append) loadingMore = false; else isLoading = false;
     }
   }
 
@@ -261,10 +244,17 @@
     window.addEventListener('mousemove', onActivity);
     window.addEventListener('mousedown', onActivity);
     window.addEventListener('scroll', onActivity, true);
+    let unlistenHydrated = null;
+    listen('search://card-hydrated', (ev) => {
+      if (!ev.payload || ev.payload.search_id !== activeSearchId) return;
+      const { list, updated } = applyHydratedEvent(results, ev.payload);
+      if (updated) { results = list; pendingReorderCount += 1; }
+    }).then((fn) => { unlistenHydrated = fn; }).catch(() => {});
 
     return () => {
       clearInterval(sessionInterval);
       if (activityTimer) clearTimeout(activityTimer);
+      if (unlistenHydrated) unlistenHydrated();
       window.removeEventListener('mousemove', onActivity);
       window.removeEventListener('mousedown', onActivity);
       window.removeEventListener('scroll', onActivity, true);
@@ -340,6 +330,10 @@
             {searchMode}
             {totalOnline}
             searchQuery={lastQuery}
+            {queryPlan}
+            onchipschange={(chips) => runSearch(lastQuery, { customChips: chips })}
+            {pendingReorderCount}
+            onapplyreorder={() => { results = reorderByVerifiedScore(results); pendingReorderCount = 0; }}
           />
         </div>
       {/if}

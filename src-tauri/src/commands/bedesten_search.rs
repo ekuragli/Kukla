@@ -76,6 +76,13 @@ pub async fn search_bedesten(
             decision,
             online_source: Some("bedesten".to_string()),
             online_rank: Some(index as u32 + 1),
+            authority_tier: None,
+            outcome_tag: None,
+            outcome_label: None,
+            outcome_quote: None,
+            has_dissent: false,
+            match_reasons: Vec::new(),
+            hydrated: false,
         });
     }
 
@@ -93,6 +100,18 @@ pub async fn get_bedesten_document(
     karar_tarihi: Option<String>,
 ) -> Result<crate::models::LlmResponse, String> {
     crate::commands::auth_guard::require_auth(&state)?;
+    let cache_key = format!("bedesten:{}", document_id);
+    if let Ok(db) = state.db.read() {
+        if let Ok(Some((_meta, cached_text))) = db.get_cached_document(&cache_key) {
+            return Ok(crate::models::LlmResponse {
+                summary: cached_text,
+                ratio_decidendi: String::new(),
+                source_citation: format!("https://mevzuat.adalet.gov.tr/ictihat/{}", document_id),
+                hallucination_score: 0.0,
+            });
+        }
+    }
+
     let doc = state
         .bedesten_client
         .get_document_markdown(&document_id)
@@ -108,12 +127,25 @@ pub async fn get_bedesten_document(
 
     // Atıf kimliği arama sonucundan (frontend) gelir; indekslenen parçalara
     // yazılır ki sohbet/RAG kaynakları doğru esas/karar numarasıyla gösterilsin.
+    let parsed_date = karar_tarihi.as_deref().and_then(parse_any_date);
     let citation = crate::commands::decision_index::DecisionCitation {
+        esas_no: esas_no.clone(),
+        karar_no: karar_no.clone(),
+        daire: daire.clone(),
+        karar_tarihi: parsed_date,
+    };
+
+    cache_decision_for_fts(
+        &state,
+        &cache_key,
+        &resolved_source,
+        Some(document_id.clone()),
+        daire,
         esas_no,
         karar_no,
-        daire,
-        karar_tarihi: karar_tarihi.as_deref().and_then(parse_any_date),
-    };
+        parsed_date,
+        &text,
+    );
 
     let _ = crate::commands::decision_index::index_bedesten_document(
         &state,
@@ -177,4 +209,59 @@ pub fn decision_matches_year_range(
         }
     }
     true
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn cache_decision_for_fts(
+    state: &AppState,
+    doc_key: &str,
+    source: &DecisionSource,
+    external_id: Option<String>,
+    daire: Option<String>,
+    esas_no: Option<String>,
+    karar_no: Option<String>,
+    karar_tarihi: Option<chrono::NaiveDate>,
+    full_text: &str,
+) {
+    let authority = crate::core::search::verdict::classify_authority(daire.as_deref(), source);
+    let verdict = crate::core::search::verdict::extract_verdict(full_text, authority);
+    let statutes: Vec<String> = crate::core::search::query_analyzer::analyze_query(
+        &crate::utils::truncate_text(full_text, 4000),
+    )
+    .statutes
+    .into_iter()
+    .map(|s| match s.article {
+        Some(a) => format!("{} {}", s.code, a),
+        None => s.code,
+    })
+    .collect();
+    let canonical_key = match (daire.as_deref(), esas_no.as_deref(), karar_no.as_deref()) {
+        (d, e, k) if e.is_some() || k.is_some() => Some(format!(
+            "{}|{}|{}",
+            crate::core::rag::hybrid::tr_lowercase(d.unwrap_or("")),
+            crate::core::rag::hybrid::tr_lowercase(e.unwrap_or("")),
+            crate::core::rag::hybrid::tr_lowercase(k.unwrap_or("")),
+        )),
+        _ => None,
+    };
+    let input = crate::db::sqlite::CachedDocumentInput {
+        doc_key: doc_key.to_string(),
+        source: source.clone(),
+        external_id,
+        canonical_key,
+        daire,
+        esas_no,
+        karar_no,
+        karar_tarihi,
+        authority_tier: authority.as_str().to_string(),
+        outcome_tag: verdict.outcome_tag,
+        outcome_label: verdict.outcome_label,
+        outcome_quote: verdict.evidence_quote,
+        has_dissent: verdict.has_dissent,
+        statutes,
+        full_text: full_text.to_string(),
+    };
+    if let Ok(db) = state.db.read() {
+        let _ = db.upsert_cached_document(&input);
+    }
 }

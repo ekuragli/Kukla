@@ -176,6 +176,20 @@ pub struct SearchResult {
     pub online_source: Option<String>,
     #[serde(default)]
     pub online_rank: Option<u32>,
+    #[serde(default)]
+    pub authority_tier: Option<String>,
+    #[serde(default)]
+    pub outcome_tag: Option<String>,
+    #[serde(default)]
+    pub outcome_label: Option<String>,
+    #[serde(default)]
+    pub outcome_quote: Option<String>,
+    #[serde(default)]
+    pub has_dissent: bool,
+    #[serde(default)]
+    pub match_reasons: Vec<String>,
+    #[serde(default)]
+    pub hydrated: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -336,4 +350,8 @@ pub struct UnifiedSearchOutput {
     pub search_mode: String,
     #[serde(default)]
     pub total_online: i64,
+    #[serde(default)]
+    pub query_plan: Option<crate::core::search::query_analyzer::QueryPlan>,
+    #[serde(default)]
+    pub search_id: String,
 }
