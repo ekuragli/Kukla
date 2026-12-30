@@ -275,6 +275,9 @@ pub struct AppSettings {
     /// `custom` presetinde OpenAI uyumlu temel adres.
     #[serde(default)]
     pub cloud_base_url: Option<String>,
+    /// Seçili yerel embedding profili (`multilingual-e5-small` | `mursit-base-tr` | `all-minilm-l6-v2`).
+    #[serde(default)]
+    pub embedding_profile: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

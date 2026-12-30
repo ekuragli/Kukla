@@ -19,8 +19,20 @@ pub fn open_data_stores(data_dir: &Path, key: &[u8; 32]) -> Result<(MetadataDb, 
     let db_path = data_dir.join("kukla.db");
     let db =
         MetadataDb::connect(&db_path).map_err(|e| format!("Veritabanı açılamadı: {}", e))?;
+    match db.quick_check() {
+        Ok(true) => {}
+        Ok(false) => tracing::warn!("SQLite bütünlük kontrolü (quick_check) uyarı döndürdü."),
+        Err(e) => tracing::warn!("SQLite bütünlük kontrolü çalıştırılamadı: {}", e),
+    }
 
-    let vector_db = VectorDb::connect(data_dir).unwrap_or_else(|_| VectorDb::new_in_memory());
+    let profile = crate::core::embedding::EmbeddingProfile::from_id(
+        db.get_settings()
+            .ok()
+            .and_then(|s| s.embedding_profile)
+            .as_deref(),
+    );
+    let vector_db = VectorDb::connect_for_model(data_dir, profile.id(), profile.dim())
+        .unwrap_or_else(|_| VectorDb::new_in_memory());
 
     Ok((db, vector_db))
 }

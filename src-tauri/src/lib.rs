@@ -283,6 +283,7 @@ pub fn run() {
             commands::opencode::start_opencode_server,
             commands::embedding::prepare_embedding,
             commands::embedding::get_embedding_status,
+            commands::embedding::set_embedding_profile,
             commands::auth::auth_unlock,
             commands::auth::auth_set_password,
             commands::auth::auth_check,

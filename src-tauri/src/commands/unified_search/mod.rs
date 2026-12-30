@@ -275,8 +275,9 @@ async fn local_semantic_results(
         Ok(embedder) => embedder,
         Err(_) => return Vec::new(),
     };
+    let expected_model = embedder.profile().id().to_string();
     let query_text = query.to_string();
-    let vector = match tokio::task::spawn_blocking(move || embedder.embed(&query_text)).await {
+    let vector = match tokio::task::spawn_blocking(move || embedder.embed_query(&query_text)).await {
         Ok(Ok(v)) => v,
         _ => return Vec::new(),
     };
@@ -290,6 +291,7 @@ async fn local_semantic_results(
         .vector_db
         .read()
         .ok()
+        .filter(|db| db.model_id() == expected_model)
         .and_then(|db| db.search(&vector, top_k, Some(&filters)).ok())
         .unwrap_or_default();
     if hits.is_empty() {

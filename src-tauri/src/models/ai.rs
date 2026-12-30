@@ -24,6 +24,8 @@ pub struct EmbeddingStatus {
     pub path: String,
     #[serde(default)]
     pub detail: Option<String>,
+    #[serde(default)]
+    pub profiles: Vec<crate::core::embedding::EmbeddingProfileInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

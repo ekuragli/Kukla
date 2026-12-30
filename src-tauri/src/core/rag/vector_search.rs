@@ -54,7 +54,19 @@ pub trait VectorSearchTrait: Send + Sync {
     fn count(&self) -> Result<u64>;
 }
 
+const VECTOR_STORE_MAGIC: [u8; 5] = *b"KKLV2";
+
+#[derive(Serialize, Deserialize)]
+struct VectorStoreFileV2 {
+    magic: [u8; 5],
+    model_id: String,
+    dim: usize,
+    chunks: Vec<(String, Vec<f32>, ChunkMetadata)>,
+}
+
 pub struct InMemoryVectorSearch {
+    model_id: Mutex<String>,
+    dim: Mutex<usize>,
     chunks: Mutex<Vec<(String, Vec<f32>, ChunkMetadata)>>,
 }
 
@@ -66,52 +78,117 @@ impl Default for InMemoryVectorSearch {
 
 impl InMemoryVectorSearch {
     pub fn new() -> Self {
-        InMemoryVectorSearch { chunks: Mutex::new(Vec::new()) }
+        Self::new_for_model(
+            crate::core::embedding::MODEL_NAME,
+            crate::core::embedding::EMBEDDING_DIM,
+        )
+    }
+
+    pub fn new_for_model(model_id: &str, dim: usize) -> Self {
+        InMemoryVectorSearch {
+            model_id: Mutex::new(model_id.to_string()),
+            dim: Mutex::new(dim),
+            chunks: Mutex::new(Vec::new()),
+        }
+    }
+
+    pub fn model_id(&self) -> String {
+        self.model_id.lock().unwrap().clone()
+    }
+
+    pub fn dim(&self) -> usize {
+        *self.dim.lock().unwrap()
+    }
+
+    /// Model veya boyut değiştiyse eski vektörleri temizleyip başlığı günceller.
+    pub fn ensure_model(&self, model_id: &str, dim: usize) -> bool {
+        let mut cur_model = self.model_id.lock().unwrap();
+        let mut cur_dim = self.dim.lock().unwrap();
+        if cur_model.as_str() == model_id && *cur_dim == dim {
+            return false;
+        }
+        let mut chunks = self.chunks.lock().unwrap();
+        let dropped = chunks.len();
+        chunks.clear();
+        *cur_model = model_id.to_string();
+        *cur_dim = dim;
+        if dropped > 0 {
+            tracing::warn!(
+                "Vector store sıfırlandı: model/boyut değişti -> {} ({} boyut), {} eski vektör atıldı.",
+                model_id,
+                dim,
+                dropped
+            );
+        }
+        true
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
+        let model_id = self.model_id.lock().unwrap().clone();
+        let dim = *self.dim.lock().unwrap();
         let chunks = self.chunks.lock().unwrap();
-        let data = bincode::serialize(&*chunks).context("Vektör verisi serileştirilemedi")?;
-        std::fs::write(path, &data).context("Vektör verisi dosyaya yazılamadı")?;
+        let file = VectorStoreFileV2 {
+            magic: VECTOR_STORE_MAGIC,
+            model_id,
+            dim,
+            chunks: chunks.clone(),
+        };
+        let data = bincode::serialize(&file).context("Vektör verisi serileştirilemedi")?;
+        let temp = path.with_extension("bin.tmp");
+        std::fs::write(&temp, &data).context("Geçici vektör dosyası yazılamadı")?;
+        if path.exists() {
+            let _ = std::fs::remove_file(path);
+        }
+        std::fs::rename(&temp, path).context("Vektör verisi dosyaya taşınamadı")?;
         Ok(())
     }
 
     pub fn load(path: &Path) -> Self {
-        let chunks: Vec<(String, Vec<f32>, ChunkMetadata)> = match std::fs::read(path) {
-            Ok(data) => bincode::deserialize(&data).unwrap_or_default(),
-            Err(_) => Vec::new(),
+        Self::load_for_model(
+            path,
+            crate::core::embedding::MODEL_NAME,
+            crate::core::embedding::EMBEDDING_DIM,
+        )
+    }
+
+    pub fn load_for_model(path: &Path, expected_model_id: &str, expected_dim: usize) -> Self {
+        let Ok(data) = std::fs::read(path) else {
+            return Self::new_for_model(expected_model_id, expected_dim);
         };
 
-        // Embedding modeli değiştiğinde (ör. 1024 -> 384 boyut) eski vektörler
-        // kullanılamaz; tamamı atılır ve indeks sıfırdan yeniden kurulur.
-        let expected = crate::core::embedding::EMBEDDING_DIM;
-        let stale = chunks.iter().filter(|(_, emb, _)| emb.len() != expected).count();
-        let chunks = if stale > 0 && stale == chunks.len() {
-            tracing::warn!(
-                "Vector store sıfırlandı: {} vektörün boyutu {}, beklenen {}.",
-                stale,
-                chunks
-                    .first()
-                    .map(|(_, emb, _)| emb.len())
-                    .unwrap_or(0),
-                expected
-            );
-            let _ = std::fs::remove_file(path);
-            Vec::new()
-        } else if stale > 0 {
-            tracing::warn!(
-                "Vector store: boyutu eşleşmeyen {} vektör atlandı.",
-                stale
-            );
-            chunks
-                .into_iter()
-                .filter(|(_, emb, _)| emb.len() == expected)
-                .collect()
-        } else {
-            chunks
+        let chunks = match bincode::deserialize::<VectorStoreFileV2>(&data) {
+            Ok(v2) if v2.magic == VECTOR_STORE_MAGIC => {
+                if v2.model_id != expected_model_id || v2.dim != expected_dim {
+                    tracing::warn!(
+                        "Vector store sıfırlandı: dosya modeli {} ({}), beklenen {} ({}).",
+                        v2.model_id,
+                        v2.dim,
+                        expected_model_id,
+                        expected_dim
+                    );
+                    let _ = std::fs::remove_file(path);
+                    Vec::new()
+                } else {
+                    v2.chunks
+                        .into_iter()
+                        .filter(|(_, emb, _)| emb.len() == expected_dim)
+                        .collect()
+                }
+            }
+            _ => {
+                tracing::warn!(
+                    "Vector store sıfırlandı: eski biçim (model_id başlığı yok) tespit edildi."
+                );
+                let _ = std::fs::remove_file(path);
+                Vec::new()
+            }
         };
 
-        InMemoryVectorSearch { chunks: Mutex::new(chunks) }
+        InMemoryVectorSearch {
+            model_id: Mutex::new(expected_model_id.to_string()),
+            dim: Mutex::new(expected_dim),
+            chunks: Mutex::new(chunks),
+        }
     }
 
     fn cosine_similarity(a: &[f32], b: &[f32]) -> f64 {

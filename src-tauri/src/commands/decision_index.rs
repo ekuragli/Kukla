@@ -52,10 +52,11 @@ async fn insert_chunks_for_decision(
     citation: &DecisionCitation,
     extra_metadata: serde_json::Value,
 ) -> Result<u32, String> {
-    let chunks = crate::core::rag::chunking::chunk_text(text);
-    if chunks.is_empty() {
-        return Err("İndekslenecek metin bulunamadı.".to_string());
-    }
+    let citation_prefix = crate::core::rag::chunking::format_citation_prefix(
+        citation.daire.as_deref(),
+        citation.esas_no.as_deref(),
+        citation.karar_no.as_deref(),
+    );
 
     let embedder = match crate::commands::embedding::ensure_embedding(state).await {
         Ok(embedder) => embedder,
@@ -65,14 +66,33 @@ async fn insert_chunks_for_decision(
                 decision_id,
                 error
             );
-            return Ok(chunks.len() as u32);
+            let fallback = crate::core::rag::chunking::chunk_text_for_tokens(
+                text,
+                400,
+                50,
+                &citation_prefix,
+            );
+            return Ok(fallback.len() as u32);
         }
     };
+
+    let chunks = crate::core::rag::chunking::chunk_text_with_tokenizer(
+        text,
+        embedder.tokenizer(),
+        embedder.profile().chunk_tokens(),
+        50,
+        &citation_prefix,
+    );
+    if chunks.is_empty() {
+        return Err("İndekslenecek metin bulunamadı.".to_string());
+    }
 
     let metadata_json = crate::utils::chunk_meta::build_metadata_json(decision_id, extra_metadata);
 
     let texts = chunks.clone();
-    let vectors = tokio::task::spawn_blocking(move || embedder.embed_batch(&texts))
+    let profile_id = embedder.profile().id().to_string();
+    let dim = embedder.dim();
+    let vectors = tokio::task::spawn_blocking(move || embedder.embed_passages_batch(&texts))
         .await
         .map_err(|e| format!("Embedding görevi başarısız: {}", e))??;
 
@@ -80,6 +100,7 @@ async fn insert_chunks_for_decision(
         .vector_db
         .read()
         .map_err(|_| "Vector store kilitli.".to_string())?;
+    vector_db.ensure_model(&profile_id, dim);
 
     let mut batch = Vec::with_capacity(chunks.len());
     for (index, (chunk, embedding)) in chunks.iter().zip(vectors.iter()).enumerate() {

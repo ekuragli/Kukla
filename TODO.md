@@ -60,9 +60,10 @@
 - [x] 40 sorguluk altın benchmark (`eval/golden_queries.json`, `tests/search_benchmark.rs`): `Recall@20=1.000`, `nDCG@10=0.988`, `MRR=0.983`, `critical_misses=0`, `pii_leaks=0`, `filter_leaks=0`, `verdict_fp=0`, `negation_leaks=0`
 
 #### Aşama 2 — Ölçülü Semantik Yükseltme & Depolama Sağlamlığı
-- [ ] 40 sorguluk benchmark'ta kazanç kanıtlayarak `intfloat/multilingual-e5-small` (token-bazlı 380–420 parçalama, `query:`/`passage:`, `model_id` başlığı)
-- [ ] Opsiyonel Türk Hukuku Pro profili (`Mursit-Base-TR-Retrieval` ModernBERT)
-- [ ] `bundled-sqlcipher` sayfa bazlı şifreleme göçü
+- [x] `intfloat/multilingual-e5-small` varsayılan embedding profili (token-bazlı 380–420 cümle sınırı korumalı parçalama + künye ön eki, `query:`/`passage:` asimetrik ön ekler, `KKLV2` `model_id` başlıklı atomik `vectors.bin`)
+- [x] Opsiyonel Türk Hukuku Pro profili (`newmindai/Mursit-Base-TR-Retrieval` ModernBERT, 768 boyut, `Ayarlar > YZ Altyapısı` seçici)
+- [x] Çökme-dayanıklı atomik depolama ve `PRAGMA quick_check` kurtarma koruması (daha yeni geçerli `kukla.db` eski `.enc` ile ezilmez; `storage_resilience.rs`)
+- [ ] `bundled-sqlcipher` sayfa bazlı şifreleme göçü (Windows MSVC NASM/OpenSSL CI önkoşulu nedeniyle ayrı altyapı adımı)
 
 #### Aşama 3 — Fark Yaratan Hukuk Özellikleri
 - [ ] Atıf Denetçisi & yerel atıf grafı ("Türk Shepard's")

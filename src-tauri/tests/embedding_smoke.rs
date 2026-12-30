@@ -1,4 +1,4 @@
-use kukla_lib::core::embedding::Embedder;
+use kukla_lib::core::embedding::{Embedder, EmbeddingProfile};
 
 fn cosine(a: &[f32], b: &[f32]) -> f32 {
     let dot: f32 = a.iter().zip(b).map(|(x, y)| x * y).sum();
@@ -8,47 +8,34 @@ fn cosine(a: &[f32], b: &[f32]) -> f32 {
 }
 
 #[tokio::test]
-#[ignore = "huggingface'den ~90MB model indirir"]
-async fn downloads_model_and_embeds_to_384_dims() {
-    let dir = Embedder::download_missing().await.expect("model indirilemedi");
-    assert!(Embedder::files_ready());
+#[ignore = "huggingface'den multilingual-e5-small modelini indirir"]
+async fn downloads_e5_small_and_embeds_asymmetrically_to_384_dims() {
+    let profile = EmbeddingProfile::MultilingualE5Small;
+    let dir = Embedder::download_missing_for(profile)
+        .await
+        .expect("model indirilemedi");
+    assert!(Embedder::files_ready_for(profile));
 
-    let embedder = tokio::task::spawn_blocking(move || Embedder::load(&dir))
+    let embedder = tokio::task::spawn_blocking(move || Embedder::load_for(&dir, profile))
         .await
         .expect("yükleme görevi başarısız")
         .expect("model yüklenemedi");
 
     assert_eq!(embedder.dim(), 384);
+    assert_eq!(embedder.profile(), profile);
 
-    let vector = embedder.embed("iş kazası tazminatı talebi").expect("embedding üretilemedi");
-    assert_eq!(vector.len(), 384);
-    let norm: f32 = vector.iter().map(|v| v * v).sum::<f32>().sqrt();
-    assert!(
-        (norm - 1.0).abs() < 1e-3,
-        "vektör normalize değil: {}",
-        norm
-    );
+    let q = embedder.embed_query("iş kazasından doğan manevi tazminat").unwrap();
+    assert_eq!(q.len(), 384);
+    let norm: f32 = q.iter().map(|v| v * v).sum::<f32>().sqrt();
+    assert!((norm - 1.0).abs() < 1e-3, "vektör normalize değil: {}", norm);
 
-    let target = embedder.embed("iş kazasından doğan manevi tazminat").unwrap();
-    let related = embedder.embed("işe bağlı tazminat davası").unwrap();
-    let unrelated = embedder.embed("kira bedelinin uylaştırılması").unwrap();
-
-    let related_score = cosine(&target, &related);
-    let unrelated_score = cosine(&target, &unrelated);
-    println!(
-        "benzerlik: ilgili={:.4} ilgisiz={:.4}",
-        related_score, unrelated_score
-    );
-    assert!(
-        related_score > unrelated_score,
-        "anlamsal benzerlik beklenenin tersi: {} <= {}",
-        related_score,
-        unrelated_score
-    );
-
-    let batch = embedder
-        .embed_batch(&["birinci metin".to_string(), "ikinci metin".to_string()])
-        .expect("batch embedding üretilemedi");
-    assert_eq!(batch.len(), 2);
-    assert_eq!(batch[0].len(), 384);
+    let passages = vec![
+        "İşçinin geçirdiği iş kazası nedeniyle manevi tazminat talebinin kabulü gerekir.".to_string(),
+        "Kira sözleşmesinde aşırı ifa güçlüğü nedeniyle kira bedelinin uyarlanması istenmiştir.".to_string(),
+    ];
+    let pvecs = embedder.embed_passages_batch(&passages).unwrap();
+    let related = cosine(&q, &pvecs[0]);
+    let unrelated = cosine(&q, &pvecs[1]);
+    println!("E5 benzerlik: ilgili={related:.4} ilgisiz={unrelated:.4}");
+    assert!(related > unrelated, "E5 anlamsal sıralama ters: {related} <= {unrelated}");
 }

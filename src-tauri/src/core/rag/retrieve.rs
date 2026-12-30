@@ -35,8 +35,9 @@ pub async fn retrieve_sources(
         }
     };
 
+    let expected_model = embedder.profile().id().to_string();
     let query_text = query.to_string();
-    let vector = match tokio::task::spawn_blocking(move || embedder.embed(&query_text)).await {
+    let vector = match tokio::task::spawn_blocking(move || embedder.embed_query(&query_text)).await {
         Ok(Ok(vector)) => vector,
         Ok(Err(error)) => {
             tracing::warn!("Sorgu embedding'i üretilemedi: {}", error);
@@ -53,6 +54,9 @@ pub async fn retrieve_sources(
             .vector_db
             .read()
             .map_err(|_| "Vector store kilitli.".to_string())?;
+        if db.model_id() != expected_model {
+            return Ok(Vec::new());
+        }
         db.search(&vector, top_k, None).unwrap_or_default()
     };
     if hits.is_empty() {

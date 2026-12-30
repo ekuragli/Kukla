@@ -40,7 +40,7 @@ pub fn unseal_file(enc_path: &Path, plain_path: &Path, key: &[u8; 32]) -> Result
         format!("Şifreli dosya okunamadı: {}", enc_path.display())
     })?;
     let plain = EncryptionService::decrypt_bytes(key, &data)?;
-    std::fs::write(plain_path, plain).with_context(|| {
+    write_atomic(plain_path, &plain).with_context(|| {
         format!("Düz dosya yazılamadı: {}", plain_path.display())
     })?;
     Ok(())
@@ -48,12 +48,42 @@ pub fn unseal_file(enc_path: &Path, plain_path: &Path, key: &[u8; 32]) -> Result
 
 pub fn unlock_data_files(data_dir: &Path, key: &[u8; 32]) -> Result<()> {
     for (plain, enc) in data_file_pairs(data_dir) {
-        if enc.exists() {
-            unseal_file(&enc, &plain, key)?;
+        if !enc.exists() {
+            continue;
         }
+        if should_preserve_unsealed(&plain, &enc) {
+            tracing::warn!(
+                "Çökme kurtarma: daha yeni ve sağlıklı düz dosya korundu ({}); eski şifreli kopya yedeklendi.",
+                plain.display()
+            );
+            let backup = PathBuf::from(format!("{}.pre-recovery.enc", plain.display()));
+            let _ = std::fs::copy(&enc, &backup);
+            continue;
+        }
+        unseal_file(&enc, &plain, key)?;
     }
 
     Ok(())
+}
+
+fn should_preserve_unsealed(plain: &Path, enc: &Path) -> bool {
+    let (Ok(plain_meta), Ok(enc_meta)) = (std::fs::metadata(plain), std::fs::metadata(enc)) else {
+        return false;
+    };
+    if !plain_meta.is_file() || plain_meta.len() == 0 {
+        return false;
+    }
+    let (Ok(plain_mod), Ok(enc_mod)) = (plain_meta.modified(), enc_meta.modified()) else {
+        return false;
+    };
+    if plain_mod <= enc_mod {
+        return false;
+    }
+    if plain.file_name().and_then(|n| n.to_str()) == Some("kukla.db") {
+        crate::db::sqlite::MetadataDb::verify_sqlite_file(plain)
+    } else {
+        true
+    }
 }
 
 /// Tüm veri dosyalarını verilen anahtarla şifreler.
@@ -100,7 +130,12 @@ pub fn cleanup_ephemeral_artifacts(data_dir: &Path) {
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 
-    for name in ["kukla.db.enc.tmp", "vectors.bin.enc.tmp", "audit.enc.tmp"] {
+    for name in [
+        "kukla.db.enc.tmp",
+        "vectors.bin.enc.tmp",
+        "vectors.bin.tmp",
+        "audit.enc.tmp",
+    ] {
         let path = data_dir.join(name);
         if path.exists() {
             let _ = std::fs::remove_file(&path);
@@ -115,11 +150,14 @@ pub fn has_unsealed_plaintext(data_dir: &Path) -> bool {
         .any(|(plain, enc)| plain.exists() && enc.exists())
 }
 
-/// Şifreli dosyayı geçici ad üzerinden yazıp yerine koyar (kısmi yazma görünmez).
-fn write_atomic(enc_path: &Path, encrypted: &[u8]) -> Result<()> {
-    let temp = PathBuf::from(format!("{}.tmp", enc_path.display()));
-    std::fs::write(&temp, encrypted)?;
-    std::fs::rename(&temp, enc_path)?;
+/// Dosyayı geçici ad üzerinden yazıp yerine koyar (kısmi yazma görünmez).
+fn write_atomic(target: &Path, bytes: &[u8]) -> Result<()> {
+    let temp = PathBuf::from(format!("{}.tmp", target.display()));
+    std::fs::write(&temp, bytes)?;
+    if target.exists() {
+        let _ = std::fs::remove_file(target);
+    }
+    std::fs::rename(&temp, target)?;
     Ok(())
 }
 

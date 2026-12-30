@@ -65,6 +65,27 @@ impl MetadataDb {
         Ok(())
     }
 
+    pub fn quick_check(&self) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        let status: String = conn.query_row("PRAGMA quick_check(1);", [], |r| r.get(0))?;
+        Ok(status.eq_ignore_ascii_case("ok"))
+    }
+
+    pub fn verify_sqlite_file(path: &Path) -> bool {
+        if !path.is_file() {
+            return false;
+        }
+        let Ok(conn) = Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        ) else {
+            return false;
+        };
+        conn.query_row("PRAGMA quick_check(1);", [], |r| r.get::<_, String>(0))
+            .map(|s| s.eq_ignore_ascii_case("ok"))
+            .unwrap_or(false)
+    }
+
     fn initialize_tables(&self) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute_batch(

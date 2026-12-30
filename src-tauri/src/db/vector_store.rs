@@ -18,17 +18,47 @@ impl VectorDb {
     }
 
     pub fn connect(data_dir: &Path) -> Result<Self> {
+        Self::connect_for_model(
+            data_dir,
+            crate::core::embedding::MODEL_NAME,
+            crate::core::embedding::EMBEDDING_DIM,
+        )
+    }
+
+    pub fn connect_for_model(data_dir: &Path, model_id: &str, dim: usize) -> Result<Self> {
         let store_path = data_dir.join("vectors.bin");
-        let store = InMemoryVectorSearch::load(&store_path);
+        let store = InMemoryVectorSearch::load_for_model(&store_path, model_id, dim);
         tracing::info!(
-            "Vector store loaded: {} chunks from {}",
+            "Vector store loaded: {} chunks ({}, {}d) from {}",
             store.count().unwrap_or(0),
+            model_id,
+            dim,
             store_path.display()
         );
         Ok(VectorDb::Persistent {
             store,
             data_dir: data_dir.to_path_buf(),
         })
+    }
+
+    pub fn model_id(&self) -> String {
+        match self {
+            VectorDb::Persistent { store, .. } => store.model_id(),
+            VectorDb::InMemory(store) => store.model_id(),
+        }
+    }
+
+    pub fn ensure_model(&self, model_id: &str, dim: usize) -> bool {
+        let changed = match self {
+            VectorDb::Persistent { store, .. } => store.ensure_model(model_id, dim),
+            VectorDb::InMemory(store) => store.ensure_model(model_id, dim),
+        };
+        if changed {
+            if let Err(e) = self.save() {
+                tracing::warn!("Vector store save failed after model switch: {}", e);
+            }
+        }
+        changed
     }
 
     fn persist_if_needed(&self, result: Result<u64>) -> Result<u64> {

@@ -85,6 +85,30 @@
     }
   }
 
+  async function handleEmbeddingProfileChange(e) {
+    const profileId = e.currentTarget.value;
+    aiLoading = true;
+    aiMessage = '';
+    aiError = false;
+    try {
+      const status = await invoke('set_embedding_profile', { profileId });
+      aiStatus = { ...(aiStatus || {}), embedding: status };
+      settings.embedding_profile = profileId;
+      aiMessage = 'Embedding profili güncellendi; model değişikliğinde yerel vektör indeksi sıfırlandı.';
+    } catch (err) {
+      aiError = true;
+      aiMessage = formatInvokeError(err) || 'Embedding profili değiştirilemedi.';
+    } finally {
+      aiLoading = false;
+    }
+  }
+
+  const DEFAULT_PROFILES = [
+    { id: 'multilingual-e5-small', label: 'Çok Dilli E5 Küçük (Önerilen · 384 boyut · ~470 MB)' },
+    { id: 'mursit-base-tr', label: 'Türkçe Pro · Mursit ModernBERT (768 boyut · ~600 MB)' },
+    { id: 'all-minilm-l6-v2', label: 'Hafif · MiniLM (384 boyut · ~90 MB)' },
+  ];
+
   function embeddingStateLabel() {
     const state = aiStatus?.embedding?.state;
     switch (state) {
@@ -142,7 +166,7 @@
       <span class="ai-status-value">{opencodeModelLabel()}</span>
     </div>
     <div class="ai-status-row">
-      <span class="ai-status-label">Embedding ({aiStatus?.embedding?.dim || 384} boyut)</span>
+      <span class="ai-status-label">Embedding · {aiStatus?.embedding?.model || 'multilingual-e5-small'} ({aiStatus?.embedding?.dim || 384} boyut)</span>
       <span
         class="status-pill"
         class:on={embeddingStateClass() === 'on'}
@@ -151,6 +175,23 @@
         {embeddingStateLabel()}
       </span>
     </div>
+  </div>
+
+  <div class="field">
+    <label for="embedding-profile">Yerel Embedding Profili</label>
+    <select
+      id="embedding-profile"
+      value={settings.embedding_profile ?? aiStatus?.embedding?.model ?? 'multilingual-e5-small'}
+      onchange={handleEmbeddingProfileChange}
+      disabled={aiLoading}
+    >
+      {#each aiStatus?.embedding?.profiles?.length ? aiStatus.embedding.profiles : DEFAULT_PROFILES as p (p.id)}
+        <option value={p.id}>{p.label}</option>
+      {/each}
+    </select>
+    <p class="field-hint">
+      Profil değiştiğinde eski model vektörleri güvenle sıfırlanır (<code>KKLV2</code> başlık doğrulaması).
+    </p>
   </div>
 
   <div class="field">
