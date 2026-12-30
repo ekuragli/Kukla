@@ -77,6 +77,13 @@ export function createKeydownHandler(ctx) {
       return;
     }
 
+    if (e.key === 'F9') {
+      e.preventDefault();
+      ctx.navigate('cases');
+      ctx.pingActivity();
+      return;
+    }
+
     if (mod && !e.shiftKey && !e.altKey) {
       const viewKeys = { '1': 'search', '2': 'upload', '3': 'archive', '4': 'settings', '5': 'convert' };
       if (viewKeys[e.key]) {

@@ -4,6 +4,7 @@ pub mod calendar;
 pub mod diff;
 pub mod embedding;
 pub mod legal_intel;
+pub mod litigation;
 pub mod ocr;
 pub mod office;
 pub mod practice;

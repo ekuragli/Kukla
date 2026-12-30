@@ -4,12 +4,14 @@ mod chat_secrets;
 mod decisions;
 mod fts;
 mod legal_intel;
+mod litigation;
 mod office;
 mod practice;
 mod practice_parties;
 
 pub use fts::{CachedDocumentInput, CachedDocumentMeta, FtsSearchHit};
 pub use legal_intel::{PrecedentAlert, PrecedentAlertInput};
+pub use litigation::{CaseClaimRow, HearingOutcomeRow};
 pub use practice::{CaseDocRecord, CaseDocSearchHit, PendingDirective};
 pub use practice_parties::PoaRecord;
 
@@ -196,6 +198,7 @@ impl MetadataDb {
         fts::init_fts_tables(&conn)?;
         legal_intel::init_legal_intel_tables(&conn)?;
         practice::init_practice_tables(&conn)?;
+        litigation::init_litigation_tables(&conn)?;
 
         Ok(())
     }

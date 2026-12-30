@@ -78,9 +78,9 @@
 - [x] Süre Nöbetçisi (`UETS` 5. gün kuralı, adli tatil istisnaları `HMK 103/104` & `CMK 331/4`, arife 12:00 uyarısı, zapt ara karar ayrıştırıcı) & **Sabah Brifingi** ekranı (`önerildi → onaylandı`): `core/practice/{deadline_rules,order_parser}.rs`, `MorningBriefingPanel.svelte`
 - [x] Menfaat Çatışması (`Av.K. 38`, SHA-256 VKN/TCKN + normalize unvan bulanık eşleşme) & Vekaletname Özel Yetki Kasası (`HMK 74`, birebir alıntılı 11 yetki + dilekçe kapısı): `core/practice/{conflict_check,poa_parser}.rs`, `db/sqlite/practice_parties.rs`, `tests/wave1_practice.rs`
 
-#### Aşama 5 — Dalga 2: Karşı Dilekçe, Çelişki Matrisi & Duruşma Föyü
-- [ ] Karşı Dilekçe Parçalayıcı (`HMK 114/116/141/194`) & Sahte İçtihat Avcısı (Bedesten künye doğrulama + ters hüküm tespiti)
-- [ ] Tanık/İfade Çelişki Matrisi (`HMK 152`, `CMK 212–213`) & `F9` Çevrimdışı Duruşma Föyü (düşük-PII yazdırma + 2 dk duruşma sonrası form)
+#### Aşama 5 — Dalga 2: Karşı Dilekçe, Çelişki Matrisi & Duruşma Föyü (Tamamlandı 2026-12-30)
+- [x] Karşı Dilekçe Parçalayıcı (`HMK 114/116/141/194`, 0 cevapsız iddia dışa aktarım kapısı) & Sahte İçtihat Avcısı (yerel önbellek + Bedesten künye doğrulama): `core/litigation/rebuttal.rs`, `db/sqlite/litigation.rs`, `commands/litigation.rs`
+- [x] Tanık/İfade Çelişki Matrisi (`HMK 152`, `CMK 212–213`, tarih/tutar/olumsuzluk çelişkileri) & `F9` Çevrimdışı Duruşma Föyü (düşük-PII baş harf modu + 2 dk duruşma sonrası form): `core/litigation/{contradictions,hearing_brief}.rs`, `CaseLitigationTab.svelte`, `tests/wave2_litigation.rs`
 
 #### Aşama 6 — Dalga 3: Bilirkişi Denetimi, Kanun Yolu & UYAP Son Mil
 - [ ] Bilirkişi Raporu Çapraz Denetim (`HMK 281`, deterministik yeniden hesap, `HMK 266`) & Islah / `HMK 107` Bedel Artırım
