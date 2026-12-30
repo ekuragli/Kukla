@@ -5,6 +5,7 @@
   import CaseDocumentsTab from './CaseDocumentsTab.svelte';
   import CaseLitigationTab from './CaseLitigationTab.svelte';
   import CaseFilingTab from './CaseFilingTab.svelte';
+  import CasePortfolioTab from './CasePortfolioTab.svelte';
 
   let { folder, onback, onchanged } = $props();
 
@@ -129,6 +130,7 @@
     <button type="button" class="tab-btn" class:active={tab === 'documents'} onclick={() => { tab = 'documents'; }}>Evrak Kasası</button>
     <button type="button" class="tab-btn" class:active={tab === 'litigation'} onclick={() => { tab = 'litigation'; }}>Duruşma & Çürütme</button>
     <button type="button" class="tab-btn" class:active={tab === 'filing'} onclick={() => { tab = 'filing'; }}>Denetim & UYAP</button>
+    <button type="button" class="tab-btn" class:active={tab === 'portfolio'} onclick={() => { tab = 'portfolio'; }}>Sözleşme & İcra</button>
   </div>
 
   {#if error}<div class="err-box">{error}</div>{/if}
@@ -229,6 +231,8 @@
     <CaseLitigationTab {folder} onchanged={() => { loadDetails(); onchanged?.(); }} />
   {:else if tab === 'filing'}
     <CaseFilingTab {folder} />
+  {:else if tab === 'portfolio'}
+    <CasePortfolioTab {folder} />
   {:else}
     <CaseLedgerSection folderId={folder.id} />
   {/if}

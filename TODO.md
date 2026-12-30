@@ -86,9 +86,9 @@
 - [x] Bilirkişi Raporu Çapraz Denetim (`HMK 281`, deterministik yeniden hesap, `HMK 266`) & Islah / `HMK 107` Bedel Artırım: `core/filing/expert_audit.rs`, `commands/filing.rs`
 - [x] Kanun Yolu Kalkanı (`HMK 355` otopsi, yıllık parasal sınır, `İİK 36` Tehir-i İcra, AYM 30 gün) & UYAP Sevk Paketi (`Pre-Flight Gate`, zengin `.udf`, yerel `Ek-1..N` PDF fihristi/paketleme) + Arabuluculuk Son Tutanağı Denetçisi (`HUAK 18/A` + `HMK 107/109` simülatörü): `core/filing/{appeal_autopsy,preflight,mediation_sim}.rs`, `core/udf_write.rs`, `CaseFilingTab.svelte`, `tests/wave3_filing.rs`
 
-#### Aşama 7 — Dalga 4: Kurumsal Sözleşme & İcra Portföyü
-- [ ] Sözleşme Müzakere Playbook'u, Türk emredici hukuk kalkanı & gerçek Word `Track Changes` (`.docx` `<w:del>/<w:ins>/<w:comment>`) Redline
-- [ ] İcra Takip Yaşam Döngüsü (`İİK 67/68/78/89/106/356` durum makinesi) & kuruş-hassas `TBK m. 100` hareketli kapak kokpiti
+#### Aşama 7 — Dalga 4: Kurumsal Sözleşme & İcra Portföyü (Tamamlandı 2026-12-30)
+- [x] Sözleşme Müzakere Playbook'u, Türk emredici hukuk kalkanı & gerçek Word `Track Changes` (`.docx` `<w:del>/<w:ins>/<w:comment>`) Redline: `core/commercial/{playbook,docx_redline}.rs`, `commands/commercial.rs`
+- [x] İcra Takip Yaşam Döngüsü (`İİK 67/68/78/89/106/356` durum makinesi) & kuruş-hassas `TBK m. 100` hareketli kapak kokpiti: `core/commercial/enforcement_lifecycle.rs`, `db/sqlite/commercial.rs`, `CasePortfolioTab.svelte`, `tests/wave4_commercial.rs`
 
 #### Diğer
 - İsteğe bağlı yeni imzalı sürüm / GitHub Release (`v0.2.2` veya `v0.3.0`).

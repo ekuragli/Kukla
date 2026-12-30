@@ -8,6 +8,7 @@ pub mod calculators;
 pub mod cases;
 pub mod chat;
 pub mod cloud;
+pub mod commercial;
 pub mod compare_decisions;
 pub mod convert;
 pub mod decision_index;

@@ -1,6 +1,7 @@
 mod cases;
 mod cases_types;
 mod chat_secrets;
+mod commercial;
 mod decisions;
 mod fts;
 mod legal_intel;
@@ -9,6 +10,7 @@ mod office;
 mod practice;
 mod practice_parties;
 
+pub use commercial::{EnforcementFileRow, EnforcementPaymentRow};
 pub use fts::{CachedDocumentInput, CachedDocumentMeta, FtsSearchHit};
 pub use legal_intel::{PrecedentAlert, PrecedentAlertInput};
 pub use litigation::{CaseClaimRow, HearingOutcomeRow};
@@ -199,6 +201,7 @@ impl MetadataDb {
         legal_intel::init_legal_intel_tables(&conn)?;
         practice::init_practice_tables(&conn)?;
         litigation::init_litigation_tables(&conn)?;
+        commercial::init_commercial_tables(&conn)?;
 
         Ok(())
     }
