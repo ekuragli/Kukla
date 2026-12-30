@@ -166,6 +166,6 @@ fn notice_weeks_for_days(days: i64) -> u32 {
     }
 }
 
-pub(super) fn round2(value: f64) -> f64 {
+pub(crate) fn round2(value: f64) -> f64 {
     (value * 100.0).round() / 100.0
 }

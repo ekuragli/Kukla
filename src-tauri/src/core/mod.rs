@@ -3,6 +3,7 @@ pub mod calculators;
 pub mod calendar;
 pub mod diff;
 pub mod embedding;
+pub mod filing;
 pub mod legal_intel;
 pub mod litigation;
 pub mod ocr;

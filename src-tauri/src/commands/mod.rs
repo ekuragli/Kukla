@@ -13,6 +13,7 @@ pub mod convert;
 pub mod decision_index;
 pub mod embedding;
 pub mod export;
+pub mod filing;
 pub mod legal_intel;
 pub mod litigation;
 pub mod office;

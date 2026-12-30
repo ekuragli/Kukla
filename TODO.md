@@ -82,9 +82,9 @@
 - [x] Karşı Dilekçe Parçalayıcı (`HMK 114/116/141/194`, 0 cevapsız iddia dışa aktarım kapısı) & Sahte İçtihat Avcısı (yerel önbellek + Bedesten künye doğrulama): `core/litigation/rebuttal.rs`, `db/sqlite/litigation.rs`, `commands/litigation.rs`
 - [x] Tanık/İfade Çelişki Matrisi (`HMK 152`, `CMK 212–213`, tarih/tutar/olumsuzluk çelişkileri) & `F9` Çevrimdışı Duruşma Föyü (düşük-PII baş harf modu + 2 dk duruşma sonrası form): `core/litigation/{contradictions,hearing_brief}.rs`, `CaseLitigationTab.svelte`, `tests/wave2_litigation.rs`
 
-#### Aşama 6 — Dalga 3: Bilirkişi Denetimi, Kanun Yolu & UYAP Son Mil
-- [ ] Bilirkişi Raporu Çapraz Denetim (`HMK 281`, deterministik yeniden hesap, `HMK 266`) & Islah / `HMK 107` Bedel Artırım
-- [ ] Kanun Yolu Kalkanı (`HMK 355` otopsi, yıllık parasal sınır, `İİK 36` Tehir-i İcra, AYM 30 gün) & UYAP Sevk Paketi (`Pre-Flight Gate`, zengin `.udf`, yerel `Ek-1..N` PDF damgalama/bölme) + Arabuluculuk Son Tutanağı Denetçisi
+#### Aşama 6 — Dalga 3: Bilirkişi Denetimi, Kanun Yolu & UYAP Son Mil (Tamamlandı 2026-12-30)
+- [x] Bilirkişi Raporu Çapraz Denetim (`HMK 281`, deterministik yeniden hesap, `HMK 266`) & Islah / `HMK 107` Bedel Artırım: `core/filing/expert_audit.rs`, `commands/filing.rs`
+- [x] Kanun Yolu Kalkanı (`HMK 355` otopsi, yıllık parasal sınır, `İİK 36` Tehir-i İcra, AYM 30 gün) & UYAP Sevk Paketi (`Pre-Flight Gate`, zengin `.udf`, yerel `Ek-1..N` PDF fihristi/paketleme) + Arabuluculuk Son Tutanağı Denetçisi (`HUAK 18/A` + `HMK 107/109` simülatörü): `core/filing/{appeal_autopsy,preflight,mediation_sim}.rs`, `core/udf_write.rs`, `CaseFilingTab.svelte`, `tests/wave3_filing.rs`
 
 #### Aşama 7 — Dalga 4: Kurumsal Sözleşme & İcra Portföyü
 - [ ] Sözleşme Müzakere Playbook'u, Türk emredici hukuk kalkanı & gerçek Word `Track Changes` (`.docx` `<w:del>/<w:ins>/<w:comment>`) Redline
